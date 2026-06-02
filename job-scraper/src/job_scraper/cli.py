@@ -44,20 +44,22 @@ def cmd_explore(args):
     print(json.dumps(out, indent=2, default=str)[:20000])
 
 
-def cmd_onboard(args):
+def _onboard(url, dumb=False):
+    # one site, end to end. Returns a result dict and NEVER calls sys.exit, so batch() can keep
+    # going. explorer_input is saved before generate, so a generate failure is regen-able.
     from job_scraper.generate.recon import recon
     from job_scraper.generate.explorer import explore
     from job_scraper.generate.generator import generate
     from job_scraper import store
-    site = urlparse(args.url).hostname
-    discover = recon if args.dumb else explore
-    print(f"[{discover.__name__}] {args.url}")
-    rc = discover(args.url)
+    site = urlparse(url).hostname
+    discover = recon if dumb else explore
+    print(f"[{discover.__name__}] {url}")
+    rc = discover(url)
     pages = len((rc.get("listing") or {}).get("pages", []))
     print(f"[discover] {pages} listing page(s) captured; "
           f"plan={'yes' if rc.get('plan') else 'n/a'}")
-    store.save_explorer_input(site, rc, args.url)  # persist NOW — never lose a good explore
-    print(f"[store] explorer_input saved; if generate fails, run `ok regen {site}` to retry")
+    store.save_explorer_input(site, rc, url)  # persist NOW — never lose a good explore
+    print(f"[store] explorer_input saved; if generate fails, run `job-scraper regen {site}` to retry")
     print("[generate] starting agent loop")
     gen = generate(rc)
     ok = bool(gen.get("ok") and gen.get("code"))
@@ -68,19 +70,67 @@ def cmd_onboard(args):
                                       "pages": v.get("pages"),
                                       "row_count": len(v.get("rows") or [])}, default=str)
     sample = (v.get("rows") or [None])[0]
-    store.save_artifact(site, gen["code"], gen["allow_hosts"], args.url, gen["notes"],
+    store.save_artifact(site, gen["code"], gen["allow_hosts"], url, gen["notes"],
                         explorer_input=rc, status=status, error=err, tokens=tokens, sample=sample)
+    rows, pg = len(v.get("rows") or []), v.get("pages")
     print(f"[tokens] explore={tokens['explore'].get('total', 0)} "
           f"generate={tokens['generate'].get('total', 0)} total={tokens['total']}")
-    if not ok:
-        print(f"[store] saved FAILED artifact for {site} (status=failed, won't run) "
-              f"— code + explorer_input + error kept for debugging")
-        print(json.dumps(gen.get("verify") or {}, indent=2)[:4000])
+    if ok:
+        print(f"[store] saved ACTIVE artifact for {site} ({rows} rows across {pg} pages)")
+    else:
+        print(f"[store] saved FAILED artifact for {site} — code + explorer_input + error kept "
+              f"(debug: job-scraper regen {site})")
+    return {"site": site, "ok": ok, "rows": rows, "pages": pg, "total_tokens": tokens["total"]}
+
+
+def cmd_onboard(args):
+    res = _onboard(args.url, dumb=args.dumb)
+    if not res["ok"]:
         sys.exit(1)
-    v = gen["verify"]
-    print(f"[store] saved active artifact for {site} "
-          f"(pagination verified: {len(v['rows'])} rows across {v['pages']} pages; "
-          f"full crawl runs in production)")
+
+
+def _read_urls(path):
+    with open(path) as f:
+        return [s.strip() for s in f if s.strip() and not s.strip().startswith("#")]
+
+
+def cmd_batch(args):
+    from job_scraper import store
+    urls = _read_urls(args.file)
+    print(f"[batch] {len(urls)} url(s) from {args.file}"
+          f"{' (skipping already-active)' if args.skip_existing else ''}")
+    results = []
+    for i, url in enumerate(urls, 1):
+        site = urlparse(url).hostname
+        if args.skip_existing:
+            art = store.db().artifacts.find_one({"_id": site}, {"status": 1})
+            if art and art.get("status") == "active":
+                print(f"\n=== [{i}/{len(urls)}] {url} — SKIP (already active) ===")
+                results.append({"site": site, "ok": True, "skipped": True})
+                continue
+        print(f"\n=========== [{i}/{len(urls)}] {url} ===========")
+        try:
+            results.append(_onboard(url, dumb=args.dumb))
+        except KeyboardInterrupt:
+            print("\n[batch] interrupted — stopping early")
+            break
+        except Exception as e:  # one site's crash must not abort the batch
+            import traceback
+            traceback.print_exc()
+            print(f"[batch] {site} crashed: {e}")
+            results.append({"site": site, "ok": False, "error": str(e)[:200]})
+
+    active = [r for r in results if r.get("ok") and not r.get("skipped")]
+    skipped = [r for r in results if r.get("skipped")]
+    failed = [r for r in results if not r.get("ok")]
+    tok = sum(r.get("total_tokens") or 0 for r in results)
+    print("\n================ BATCH SUMMARY ================")
+    print(f" total={len(urls)}  active={len(active)}  failed={len(failed)}  skipped={len(skipped)}"
+          f"  tokens={tok}")
+    for r in failed:
+        print(f"   ✗ {r['site']}  ({r.get('error') or 'generate failed'})"
+              f"   → retry: job-scraper regen {r['site']}")
+    sys.exit(1 if failed else 0)
 
 
 def cmd_regen(args):
@@ -136,6 +186,12 @@ def main():
     x = sub.add_parser("explore"); x.add_argument("url"); x.set_defaults(fn=cmd_explore)
     o = sub.add_parser("onboard"); o.add_argument("url")
     o.add_argument("--dumb", action="store_true"); o.set_defaults(fn=cmd_onboard)
+    b = sub.add_parser("batch", help="onboard many URLs from a file (one per line, # comments)")
+    b.add_argument("file")
+    b.add_argument("--dumb", action="store_true")
+    b.add_argument("--skip-existing", action="store_true",
+                   help="skip sites that already have an active artifact (resumable)")
+    b.set_defaults(fn=cmd_batch)
     rg = sub.add_parser("regen"); rg.add_argument("site"); rg.set_defaults(fn=cmd_regen)
     ru = sub.add_parser("run"); ru.add_argument("site"); ru.set_defaults(fn=cmd_run)
     e = sub.add_parser("exec"); e.add_argument("--interval", type=int, default=900)
