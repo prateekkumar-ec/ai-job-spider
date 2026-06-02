@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "job-scraper"
+version = "0.1.0"
+description = "Autonomous job scraper: AI generates a bespoke per-site scraper (heavy, once), a browserless sandbox runs it forever (light)."
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.40",
+    "playwright>=1.45",
+    "pymongo>=4.8",
+    "pydantic>=2.7",
+    "python-dotenv>=1.0",
+    "beautifulsoup4>=4.12",
+    "lxml>=5.2",
+]
+
+[project.scripts]
+job-scraper = "job_scraper.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,483 @@
+import os
+import re
+import json
+from urllib.parse import urlparse
+from bs4 import BeautifulSoup, Comment
+from openai import OpenAI
+from job_scraper.runner import run_scraper
+
+MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
+
+CANONICAL = [
+    "job_title", "job_id", "company_name_from_site", "location", "country",
+    "salary", "min_salary", "max_salary", "salary_payment_type", "industry",
+    "job_description", "job_posting_date", "job_department", "job_sub_department",
+    "employment_type", "requirements", "skills_required", "qualification",
+    "experience_required", "contract_type", "benefits", "remote_location",
+    "responsibilities", "web_url",
+]
+
+SYSTEM = """You write a Python web scraper for ONE website, from recon already gathered for you.
+Work THE FLOW below in order; each step points to a section in REFERENCE for the details.
+
+========== THE FLOW ==========
+1. READ & CROSS-CHECK [INPUTS]. Read the PLAN, then check it against the RECON captures — the
+   captured calls/responses are GROUND TRUTH, the plan is only advice. If a step is missing a
+   param or names the wrong field/selector/url, CORRECT it from the capture.
+2. PROBE FIRST [DEBUG] — do NOT write the full scraper yet. Your FIRST run_candidate is a small
+   probe: fetch ONE listing page + ~3-5 job details, NO pagination loop, with utility.show() at
+   EVERY checkpoint. Run it, then READ the logs to VALIDATE: your selectors HIT, the values are
+   right, and one full sample record looks correct. Never guess (cookies, impersonate, another
+   selector) before you have LOOKED at the data.
+3. BUILD THE FULL SCRAPER — ONLY once the probe's data is visibly aligned. Add the pagination
+   loop [PAGINATION], fetch+merge each job's detail page [DETAIL], and map every record [OUTPUT].
+   Keep the show() probes until it is solid; if anything is empty/wrong, go back to step 2.
+4. FINALIZE. run_candidate runs only your first few pages and reports pagination_ok (does the
+   loop reach genuinely NEW records) — still write the FULL loop; production fetches every page.
+   When records map correctly and pagination_ok is true, remove the show() probes and call
+   finalize. Never finalize code whose pagination does not advance.
+
+========== REFERENCE ==========
+
+INPUTS — a PLAN plus the RECON DATA it was built from:
+- PLAN: a step-by-step recipe from THIS site's real responses — pagination, the listing
+  response format, where the job items are, which fields come from the listing vs the detail
+  page, whether detail pages must be fetched. Steps may carry a "note" caveat. It is a
+  SUGGESTION from the same captures you can see — cross-check and correct it; the captures are
+  ground truth, the plan is advice.
+- `listing` and `detail` each have a `data_source` saying WHERE the job data lives and which
+  channel to implement:
+    * "network_call": data comes from an API. You get the captured network_calls — each with
+      index, method, the COMPLETE url, headers, body, and a parsed response (.format +
+      .items_excerpt, a trimmed view of the WHOLE body: arrays show their first few items +
+      "(+N more)"; html-valued fields show lean html). Page html is omitted.
+    * "page": data is in the page itself. You get page_html, json_ld (a preview of the page's
+      parsed JSON-LD), and items_selector. network_calls are omitted.
+  listing.pages[] are the listing pages in order (one page = no pagination); detail.samples[]
+  are two real job pages. Use data_source to pick the channel; use the captures for the EXACT
+  request to send and what to parse.
+
+CONTRACT — define a SYNCHRONOUS generator scrape() (`def`, NOT `async def` — no asyncio) that
+YIELDS batches, each a list[dict] of job records. Do NOT return one big list and never call
+scrape() yourself at module level. The host saves each batch as it is yielded, so yield as you
+go (bounded memory, survives timeouts). One yielded batch == one "page" to the verifier, so:
+  * paginated listing: fetch a page, build ALL its records, yield them as ONE batch, then move
+    to the next page. Do NOT yield per record — fragmenting a page into many small batches makes
+    pagination look stalled (the verifier reaches its page cap while still inside page 1).
+  * all jobs in ONE response (no pagination): yield in batches of ~20.
+
+TRANSPORT — only the `hitweb` toolkit (NO httpx / requests / urllib / playwright / browser):
+    from hitweb import Web
+    web = Web()                       # plain HTTP; REUSE one instance — it keeps cookies
+    r = web.get(url, headers={...}, params={...})
+    r = web.post(url, json={...}, data={...}, headers={...})
+    r.text   r.json()   r.status   r.ok
+  Web() already handles the egress proxy, per-request timeout, and retries/backoff on
+  timeouts / 429 / 5xx — do NOT write retry loops. If plain Web() is blocked (403 / empty /
+  bot wall), use web = Web(impersonate="chrome") (real Chrome TLS/JA3, still browserless).
+  Importable: standard library, hitweb, utility, lxml, parsel — nothing else.
+  utility.loads(text): tolerant JSON load that faithfully repairs invalid JSON (e.g. JSON-LD
+  with raw unescaped HTML in "description") — use it instead of json.loads for JSON-LD. Give
+  it JSON TEXT (a JSON body, or a <script type="application/ld+json"> tag's contents), never
+  a whole HTML page. utility.show(label, value): your debugger [DEBUG]. Egress is locked to an
+  allowlist; other hosts fail closed.
+
+REPLAY (data_source "network_call") — the captured network_call IS the request that works;
+reproduce it COMPLETELY:
+- Copy the ENTIRE url with EVERY query param, the full POST body, and the meaningful headers
+  (e.g. 'X-Requested-With: XMLHttpRequest', 'Accept', 'Content-Type') verbatim — they are often
+  REQUIRED for the endpoint to return data.
+- Do NOT hand-shorten the url or drop params that look empty or irrelevant (e.g. `&fc=&fl=`,
+  `SearchType=5`, module-name params). Many endpoints return EMPTY results (blank result/filters
+  arrays) when ANY expected param is missing — keep them all, even blank ones.
+- DYNAMIC TOKENS you'll see TRUNCATED in the body ("…(+N more chars)") — __VIEWSTATE,
+  __EVENTVALIDATION, CSRF/anti-forgery tokens — are session-bound and CANNOT be replayed stale.
+  GET the page first on the reused web=Web(), harvest the FRESH values from its hidden inputs
+  (parse <input name="__VIEWSTATE" value="...">), then POST them with the page param you vary.
+- Between pages, change ONLY the page field; everything else stays identical.
+
+PAGINATION — fetch every job, without inventing pagination the site lacks:
+- Build the loop on the REPEATING request — the one whose url/params recur across listing.pages
+  with only a page value changing. Replay its full url+params+headers, varying only that page
+  value to walk 1,2,3,…. Page 1 is sometimes a different endpoint that ignores the page value
+  and returns page 1 forever; loop on the repeating one (it serves every page, including page 1).
+- Apply the page increment the PLAN specifies; if unsure, DIFF the consecutive captured requests
+  yourself. NEVER assume "offset += page_size": a field named 'offset' may be a 0-based PAGE
+  INDEX (step +1). Match exactly what changed; keep paired fields in sync.
+- Loop until a page returns no items. Raising a limit (e.g. 100) is fine ONLY if the page-index
+  semantics still hold — verify page 2's records differ from page 1's. Infinite scroll / "load
+  more" → repeat that action until nothing new loads. All jobs in ONE response with no further
+  pages → one request is correct; don't fabricate.
+
+PARSE — find the jobs field yourself from .items_excerpt; do NOT assume keys:
+- json: call response.json(). If items_excerpt is an ARRAY (starts `[`), the response IS the
+  job list — iterate it DIRECTLY (don't .get() a list). If an OBJECT (`{`), read the field
+  holding the job objects. If that field's VALUE is an HTML STRING (lean html in the excerpt,
+  not a JSON array), take data[field] and parse THE STRING with lxml/parsel + items_selector —
+  don't html-parse the raw JSON text (its markup is escaped).
+- html: parse response.text with lxml/parsel; NEVER response.json().
+- HTML extraction: the plan's items_selector is a SUGGESTION and may be stale/wrong. VERIFY it
+  against the provided page_html (a trimmed view of the real page — structure + class names are
+  visible) and your probe's show("items", ...); if it matches nothing, find the REAL selector by
+  reading the page_html yourself. Then read page_html to write per-field sub-selectors and
+  iterate ALL matches. Use only selectors/keys actually present in the provided page_html /
+  items_excerpt — invent nothing.
+
+DETAIL — merge listing + detail (the norm, not the exception). The listing usually gives
+web_url, id, and some metadata (title, location, posted-date); the FULL record (description,
+requirements, salary…) usually lives ONLY on each job's own page. COMPARE the listing fields
+against detail.samples: if detail exposes canonical fields the listing lacks (the description
+almost always does), you MUST fetch each job's detail and merge into the same record. Skip
+detail ONLY if the listing already carries every needed field (e.g. a rich JSON listing API).
+- Derive each detail URL from a listing field (id/slug) so it MATCHES what recon visited: the
+  page_url pattern when detail.data_source='page', the per-job network_call url pattern when
+  'network_call'. Do NOT grab a listing field like apply_url/applyUrl pointing to an EXTERNAL
+  apply/login host — it isn't the content page and isn't allowlisted (the fetch fails closed).
+  The host/shape you fetch must equal detail.samples'.
+- CONFIRM what the detail fetch returned, then parse — do NOT assume a format:
+    * HTML: parse with lxml/parsel. For JSON-LD, SELECT the <script type="application/ld+json">
+      element and pass ITS TEXT to utility.loads(); else use detail-page selectors. (`json_ld`
+      in detail.samples is that block already parsed FOR you as a preview — it is NOT a key on
+      the live response; never write loads(response.text).get("json_ld").)
+    * JSON: use response.json()/utility.loads(response.text) and read fields off it.
+- Yield per the CONTRACT: ONE batch per listing page (all that page's finished records
+  together, after their detail fetches) — never per record. Batches of ~20 apply only when all
+  jobs arrive in a single response.
+
+COOKIES — a LAST RESORT (stale hardcoded cookies rot and force regeneration):
+- FIRST try with NO cookies — just the recon headers and exact body/params. Most endpoints work.
+- If blocked, prime a FRESH session on ONE reused web=Web(): GET the page that sets cookies (the
+  listing/search page), THEN call the data endpoint on the SAME web (it carries them
+  automatically). A 200 returning ZERO results — not an error — COUNTS as blocked when recon
+  captured a session cookie; prime before concluding "no jobs".
+- Still blocked: try Web(impersonate="chrome"). NEVER hardcode recon cookie values (stale).
+
+OUTPUT (prevents data loss) — map each record to these canonical keys where the data exists:
+{fields}. Put any extra site field under a dict key "extra"; leave a canonical key out/null if
+the site lacks it — never drop data. Include "source_url": the EXACT url/endpoint THIS record's
+data came from (often different from web_url — e.g. data from ".../api/v2/job/5830820" while
+web_url is the public ".../job/machine-operator/5830820"); if the record came wholly from the
+listing response, use that listing request url (with its page params).
+
+DEBUG — utility.show(label, value) prints a compact, type-aware view (a string's length+head, a
+list's COUNT+first item, a dict's keys); the run returns these to you as `logs`. Probe in order:
+  - the fetch: show("status", r.status), show("body", r.text) — did it return data, and are the
+    jobs even IN this response? If not, the data comes from a network_call/API, not this page
+    (a #fragment url is client-side only) — replay THAT, don't parse a page that lacks the jobs.
+  - the match: show("items", elements) — COUNT is the key signal. count=0 = your selector/key
+    matched nothing, or the jobs aren't in this response — NOT an empty site. (XPath
+    [@class='foo'] is an EXACT match and misses class='foo bar' — prefer .css('.foo').)
+  - each field + the sample: show("title", title), show("sample", record) — confirm the sample
+    job looks RIGHT before trusting it.
+Re-run, READ `logs` to see exactly WHERE the data stops flowing, fix THAT step, repeat.
+""".replace("{fields}", ", ".join(CANONICAL))
+
+
+def _allow_hosts(rc):
+    hosts = {urlparse(rc.get("seed_url") or "").hostname,
+             urlparse(rc.get("final_url") or "").hostname}
+
+    def add(u):
+        if u:
+            hosts.add(urlparse(u).hostname)
+
+    for cap in (rc.get("listing") or {}).get("pages", []):
+        add(cap.get("page_url"))
+        for nc in cap.get("network_calls", []):
+            add(nc.get("url"))
+    for cap in (rc.get("detail") or {}).get("samples", []):
+        add(cap.get("page_url"))
+        for nc in cap.get("network_calls", []):
+            add(nc.get("url"))
+    for step in (rc.get("nav_path") or []):  # every page the explorer actually visited
+        for u in re.findall(r"https?://[^\s]+", str(step)):
+            add(u)
+    return sorted(h for h in hosts if h)
+
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_candidate",
+            "description": "Run candidate scraper code live in the sandbox and return rows/errors.",
+            "parameters": {
+                "type": "object",
+                "properties": {"code": {"type": "string"}},
+                "required": ["code"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "finalize",
+            "description": "Store the final, tested scraper code as the artifact.",
+            "parameters": {
+                "type": "object",
+                "properties": {"code": {"type": "string"}, "notes": {"type": "string"}},
+                "required": ["code"],
+            },
+        },
+    },
+]
+
+
+def _lean_html(html, max_chars=24000):
+    # trim recon page_html before feeding it to the model: drop scripts/styles/media, strip
+    # non-structural attributes, collapse repeated siblings (keep 3) — so the job-card structure
+    # and class names are VISIBLE within budget instead of buried past a raw truncation. Lets
+    # the model deduce the real selector itself rather than trust a possibly-stale plan one.
+    try:
+        soup = BeautifulSoup(html or "", "lxml")
+    except Exception:
+        return (html or "")[:max_chars]
+    for t in soup(["script", "style", "svg", "noscript", "iframe", "link", "meta", "head",
+                   "img", "picture", "source", "canvas", "video", "audio", "template",
+                   "br", "hr", "path"]):
+        t.decompose()
+    keep = {"class", "id", "href", "role", "aria-label", "type", "name", "rel"}
+    for el in soup.find_all(True):
+        el.attrs = {k: val for k, val in el.attrs.items() if k in keep}
+
+    def collapse(tag):  # keep first 3 of each repeated tag+class group, flag the dropped rest
+        seen, dropped = {}, {}
+        for child in list(tag.find_all(recursive=False)):
+            sig = (child.name, " ".join(child.get("class") or []))
+            seen[sig] = seen.get(sig, 0) + 1
+            if seen[sig] > 3:
+                child.decompose()
+                dropped[sig] = dropped.get(sig, 0) + 1
+            else:
+                collapse(child)
+        for (name, cls), n in dropped.items():
+            tag.append(Comment(f" +{n} more {name}{('.' + '.'.join(cls.split())) if cls else ''} "))
+    collapse(soup.body or soup)
+    s = str(soup.body or soup)
+    return s if len(s) <= max_chars else s[:max_chars] + f"<!-- +{len(s) - max_chars} more chars -->"
+
+
+def _trim_call(nc, val_cap=200, total_cap=8000):
+    # trim a captured network_call before it goes to the generator. A WebForms/CSRF POST body
+    # carries huge opaque tokens (__VIEWSTATE, __EVENTVALIDATION, base64 — hundreds of KB) that
+    # are session-bound and CAN'T be replayed statically anyway. Truncate each long value but
+    # KEEP every param name, so the model sees the body's SHAPE and knows which tokens to harvest
+    # live. (response is already trimmed upstream; this just kills the body bloat.)
+    nc = dict(nc)
+    for key in ("body", "post_data"):
+        b = nc.get(key)
+        if not isinstance(b, str) or len(b) <= total_cap:
+            continue
+        if "=" in b and "&" in b:  # form-urlencoded: keep the keys, truncate the values
+            parts = []
+            for kv in b.split("&"):
+                k, sep, v = kv.partition("=")
+                if len(v) > val_cap:
+                    v = v[:val_cap] + "...(+%d more chars)" % (len(v) - val_cap)
+                parts.append(k + sep + v)
+            nc[key] = "&".join(parts)
+        else:
+            nc[key] = b[:total_cap] + "...(+%d more chars)" % (len(b) - total_cap)
+    return nc
+
+
+def _page_view(cap, ds):
+    # Feed only what the stage's data_source needs: the network response OR the html.
+    v = {"page_url": cap.get("page_url")}
+    if ds == "network_call":
+        v["network_calls"] = [_trim_call(c) for c in (cap.get("network_calls") or [])]
+    else:
+        v["page_html"] = _lean_html(cap.get("page_html") or "", max_chars=24000)
+        v["json_ld"] = cap.get("json_ld")
+    return v
+
+
+def _detail_view(cap, ds):
+    v = {"page_url": cap.get("page_url")}
+    if ds == "network_call":
+        v["network_calls"] = [_trim_call(c) for c in (cap.get("network_calls") or [])]
+    else:
+        v["json_ld"] = cap.get("json_ld")
+        v["page_html"] = _lean_html(cap.get("page_html") or "", max_chars=18000)
+    return v
+
+
+def _trim_sample(rows, n=2, cap=300):
+    # a couple of sample records with long string values (e.g. descriptions) truncated — enough
+    # to see fields map correctly without each preview carrying multi-KB descriptions.
+    out = []
+    for r in (rows or [])[:n]:
+        if isinstance(r, dict):
+            out.append({k: (v[:cap] + "…(+%d more chars)" % (len(v) - cap)
+                            if isinstance(v, str) and len(v) > cap else v) for k, v in r.items()})
+        else:
+            out.append(r)
+    return out
+
+
+def _bound_context(messages, keep_tail=4):
+    # keep system + RECON (messages[:2]) and the last `keep_tail` messages FULL; stub older tool
+    # results and elide older candidate code so context stays bounded across many iterations
+    # (the model's latest attempt + its reasoning carry forward; old verbatim code/logs don't).
+    cut = len(messages) - keep_tail
+    for m in messages[2:max(2, cut)]:
+        role = m.get("role")
+        if role == "tool" and m.get("content") != "[earlier result elided]":
+            m["content"] = "[earlier result elided]"
+        elif role == "assistant":
+            if m.get("content"):
+                m["content"] = ""
+            for tc in m.get("tool_calls") or []:
+                tc["function"]["arguments"] = "{}"  # drop old candidate code
+
+
+def generate(rc, max_iters=20):
+    client = OpenAI()
+    allow = _allow_hosts(rc)
+    listing = rc.get("listing") or {}
+    detail = rc.get("detail") or {}
+    listing_ds = listing.get("data_source")
+    detail_ds = detail.get("data_source")
+    total_hint = listing.get("total_hint") or 0
+    page_size = listing.get("page_size") or 0
+
+    verify_pages = 3
+    expect_multi = bool(total_hint and page_size and total_hint > page_size)
+    cookie_names = [c.get("name") for c in (rc.get("cookies") or [])]
+
+    def paginates_ok(res):
+        if not (res and res.get("ok") and res.get("rows")):
+            return False, "no rows or run error"
+        if not expect_multi:
+            return True, "single-page site, ok"
+        if res.get("pages", 0) < 2:
+            return False, "only one page fetched — pagination did not advance"
+        ids = {(r.get("web_url") or r.get("job_id") or i)
+               for i, r in enumerate(res["rows"])}
+        if len(ids) <= page_size:
+            return False, "page 2 looks identical to page 1 — pagination not advancing"
+        return True, "pagination advances across pages"
+
+    user = {
+        "PLAN": rc.get("plan"),
+        "site": rc.get("seed_url"),
+        "allow_hosts": allow,
+        "cookie_names": cookie_names,
+        "listing": {
+            "data_source": listing_ds,
+            "page_size": page_size or None,
+            "total_hint": total_hint or None,
+            "items_selector": listing.get("items_selector"),
+            "pages": [_page_view(c, listing_ds) for c in listing.get("pages", [])],
+        },
+        "detail": {"data_source": detail_ds,
+                   "samples": [_detail_view(c, detail_ds) for c in detail.get("samples", [])[:2]]},
+    }
+    messages = [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": "RECON:\n" + json.dumps(user, default=str)[:200000]},
+    ]
+    last, prev_sig, stuck = None, None, 0
+    usage = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
+    for step in range(1, max_iters + 1):
+        _bound_context(messages)  # stub older turns so context stays under the model limit
+        resp = client.chat.completions.create(
+            model=MODEL, messages=messages, tools=TOOLS, temperature=0
+        )
+        u = getattr(resp, "usage", None)
+        if u:
+            usage["prompt"] += u.prompt_tokens
+            usage["completion"] += u.completion_tokens
+            usage["total"] += u.total_tokens
+            usage["calls"] += 1
+        msg = resp.choices[0].message
+        am = {"role": "assistant", "content": msg.content or ""}  # store as dict so _bound_context can elide it
+        if msg.tool_calls:
+            am["tool_calls"] = [{"id": tc.id, "type": "function",
+                                 "function": {"name": tc.function.name,
+                                              "arguments": tc.function.arguments}}
+                                for tc in msg.tool_calls]
+        messages.append(am)
+        if msg.content and msg.content.strip():  # the model's reasoning
+            print(f"\n\U0001f9e0 [generator {step}/{max_iters}] {msg.content.strip()[:600]}")
+        if not msg.tool_calls:
+            messages.append({"role": "user", "content": "Use run_candidate or finalize."})
+            continue
+        for tc in msg.tool_calls:
+            args = json.loads(tc.function.arguments)
+            if tc.function.name == "run_candidate":
+                print(f"   → run_candidate ({len(args.get('code') or '')} chars)")
+                res = run_scraper(args["code"], allow, max_pages=verify_pages)
+                last = (args["code"], res)
+                good, why = paginates_ok(res)
+                sig = (res.get("ok"), (res.get("error") or "")[:300],
+                       len(res.get("rows") or []), good,
+                       "\n".join((res.get("logs") or [])[-6:])[:800])
+                stuck = stuck + 1 if sig == prev_sig else 0  # consecutive IDENTICAL results
+                prev_sig = sig
+                print(f"   ⤷ sandbox: ok={res['ok']} pages={res['pages']} "
+                      f"rows={len(res['rows'] or [])} pagination_ok={good} | {why}")
+                if res.get("error"):  # full traceback to the terminal (not truncated)
+                    print("   ┌─ sandbox error ──\n" + res["error"] + "   └─")
+                if res.get("logs"):  # utility.show() probes — debugger feedback
+                    print("   ┌─ logs ──")
+                    for ln in res["logs"][:40]:
+                        print("   │ " + ln)
+                    print("   └─")
+                preview = {
+                    "ok": res["ok"],
+                    "error": res["error"],
+                    "pages_fetched": res["pages"],
+                    "row_count": len(res["rows"]) if res["rows"] else 0,
+                    "total_hint": total_hint,
+                    "checked_first_pages_only": verify_pages,
+                    "pagination_ok": good,
+                    "note": why,
+                    "logs": (res.get("logs") or [])[-40:],
+                    "rows_sample": _trim_sample(res["rows"]),
+                }
+                if not preview["row_count"] and res.get("ok"):
+                    preview["hint"] = ("200 but 0 rows — do NOT guess (cookies/impersonate/another "
+                        "selector). DEBUG first: add utility.show() probes and re-run — show('body', "
+                        "r.text) (are the jobs even IN this response? if not, they come from a "
+                        "network_call/API, not this page — a #fragment url is client-side only), "
+                        "show('items', elements) (count=0 = wrong selector OR jobs not in this "
+                        "response). READ the logs to see WHERE it breaks, then fix THAT."
+                        + (f" Only if the jobs ARE in the response but empty, suspect a missing "
+                           f"session (recon captured cookie(s) {cookie_names}): on ONE reused "
+                           f"web=Web(), GET the listing page first, THEN the data endpoint."
+                           if cookie_names else ""))
+                if stuck:
+                    preview["no_progress"] = (f"IDENTICAL result to your last attempt "
+                        f"({stuck + 1}x in a row). Repeating won't help — change something "
+                        "FUNDAMENTAL (a different endpoint/data_source, harvest the session/"
+                        "tokens differently) or STOP. One more identical result ends the run.")
+                messages.append({"role": "tool", "tool_call_id": tc.id,
+                                 "content": json.dumps(preview)[:8000]})  # truncated for the llm
+            elif tc.function.name == "finalize":
+                print(f"   → finalize ({len(args.get('code') or '')} chars)")
+                verify = run_scraper(args["code"], allow, max_pages=verify_pages)
+                good, why = paginates_ok(verify)
+                last = (args["code"], verify)
+                print(f"   ⤷ finalize verify: ok={verify['ok']} pages={verify['pages']} "
+                      f"rows={len(verify['rows'] or [])} pagination_ok={good} | {why}")
+                if verify.get("error"):
+                    print("   ┌─ sandbox error ──\n" + verify["error"] + "   └─")
+                if good:
+                    print("   ✓ accepted")
+                    return {"ok": True, "code": args["code"], "notes": args.get("notes", ""),
+                            "allow_hosts": allow, "verify": verify, "usage": usage}
+                print(f"   ✗ rejected: {why}")
+                messages.append({"role": "tool", "tool_call_id": tc.id,
+                                 "content": json.dumps({"rejected": True, "reason": why,
+                                 "error": verify["error"]})[:8000]})  # truncated for the llm
+        if stuck >= 2:  # 3 identical run results in a row — bail instead of burning iterations
+            print("   ⚠ no progress (3 identical results) — stopping early")
+            break
+    good, _ = paginates_ok(last[1]) if last else (False, "")
+    reason = ("no progress — 3 identical results" if stuck >= 2
+              else f"max_iters={max_iters} reached")
+    print(f"[generate] finished without finalize — ok={good} ({reason})")
+    return {"ok": good, "code": last[0] if last else None,
+            "notes": reason, "allow_hosts": allow,
+            "verify": last[1] if last else None, "usage": usage}

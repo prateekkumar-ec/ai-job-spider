@@ -1,0 +1,76 @@
+{
+  "version": "0.2.0",
+  "inputs": [
+    {
+      "id": "url",
+      "type": "promptString",
+      "description": "Seed URL",
+      "default": "https://www.manpower.com"
+    },
+    {
+      "id": "site",
+      "type": "promptString",
+      "description": "Site (artifact _id) to run",
+      "default": "www.manpower.com"
+    }
+  ],
+  "configurations": [
+    {
+      "name": "explore (AI drives browser)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "job_scraper.cli",
+      "args": ["explore", "${input:url}"],
+      "cwd": "${workspaceFolder}/job-scraper",
+      "envFile": "${workspaceFolder}/job-scraper/.env",
+      "env": { "HEADLESS": "0", "SLOWMO": "300" },
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "onboard (explore + generate + store)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "job_scraper.cli",
+      "args": ["onboard", "${input:url}"],
+      "cwd": "${workspaceFolder}/job-scraper",
+      "envFile": "${workspaceFolder}/job-scraper/.env",
+      "env": { "HEADLESS": "0", "SLOWMO": "300" },
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "regen (reuse explorer_input)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "job_scraper.cli",
+      "args": ["regen", "${input:site}"],
+      "cwd": "${workspaceFolder}/job-scraper",
+      "envFile": "${workspaceFolder}/job-scraper/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "run one artifact",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "job_scraper.cli",
+      "args": ["run", "${input:site}"],
+      "cwd": "${workspaceFolder}/job-scraper",
+      "envFile": "${workspaceFolder}/job-scraper/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "executor loop",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "job_scraper.cli",
+      "args": ["exec", "--interval", "900"],
+      "cwd": "${workspaceFolder}/job-scraper",
+      "envFile": "${workspaceFolder}/job-scraper/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    }
+  ]
+}
