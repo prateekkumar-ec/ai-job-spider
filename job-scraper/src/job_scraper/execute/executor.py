@@ -5,9 +5,9 @@ from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
 from job_scraper import store
 
-THRESHOLD = float(os.environ.get("OK_SUCCESS_THRESHOLD", "0.8"))
-IDLE_TIMEOUT = int(os.environ.get("OK_IDLE_TIMEOUT", "300"))
-HARD_CAP = int(os.environ.get("OK_HARD_CAP", "1800"))
+THRESHOLD = float(os.environ.get("SUCCESS_THRESHOLD", "0.8"))
+IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "300"))
+HARD_CAP = int(os.environ.get("HARD_CAP", "1800"))
 
 
 def site_of(url):

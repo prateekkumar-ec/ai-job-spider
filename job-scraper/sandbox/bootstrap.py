@@ -2,9 +2,9 @@ import sys
 import json
 import traceback
 
-PAGE = "__OK_PAGE__"
-ERROR = "__OK_ERROR__"
-END = "__OK_END__"
+PAGE = "__JOB_PAGE__"
+ERROR = "__JOB_ERROR__"
+END = "__JOB_END__"
 
 SRC = sys.stdin.read()
 ns = {}

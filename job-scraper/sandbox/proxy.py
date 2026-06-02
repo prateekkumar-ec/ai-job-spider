@@ -11,7 +11,7 @@ PORT = int(os.environ.get("PROXY_PORT", "8080"))
 # upstream rotating proxies (user:pass@host:port). Empty -> connect directly (local dev). When
 # set (server), every allowed request egresses through a RANDOM one, hiding our server IP. The
 # allowlist is always enforced BEFORE we tunnel, so fail-closed safety is preserved.
-PROXIES = [p.strip() for p in os.environ.get("OK_PROXIES", "").replace("\n", ",").split(",")
+PROXIES = [p.strip() for p in os.environ.get("PROXIES", "").replace("\n", ",").split(",")
            if p.strip()]
 
 

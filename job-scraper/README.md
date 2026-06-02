@@ -1,4 +1,4 @@
-# Overkill — autonomous AI scraper (demo)
+# job-scraper — autonomous AI job scraper
 
 One seed URL in. A self-maintaining scraper out. The model writes bespoke code
 per site; a fixed safety cage runs it. No config schema, no human after the seed.
@@ -32,17 +32,17 @@ Generated code only ever does: fetch the target → print JSON. It runs in a Doc
 ## Setup
 
 ```
-pip install -r requirements.txt
+pip install -e .
 playwright install chromium          # for local recon
-docker build -t ok-sandbox:latest ok/sandbox
+docker build -t job-scraper-sandbox:latest sandbox
 cp .env.example .env                 # add OPENAI_API_KEY, MONGO_URI
 ```
 
 ## Use
 
 ```
-python -m ok.cli recon   https://site.com/careers      # inspect captured endpoints
-python -m ok.cli onboard https://site.com/careers      # recon + generate + store
-python -m ok.cli run     site.com                       # run one artifact once
-python -m ok.cli exec    --interval 900                 # forever loop + self-heal
+job-scraper recon   https://site.com/careers      # inspect captured endpoints
+job-scraper onboard https://site.com/careers      # recon + generate + store
+job-scraper run     site.com                       # run one artifact once
+job-scraper exec    --interval 900                 # forever loop + self-heal
 ```

@@ -4,10 +4,10 @@ import threading
 import subprocess
 import uuid
 
-IMAGE = os.environ.get("SANDBOX_IMAGE", "ok-sandbox:latest")
-PAGE = "__OK_PAGE__"
-ERROR = "__OK_ERROR__"
-END = "__OK_END__"
+IMAGE = os.environ.get("SANDBOX_IMAGE", "job-scraper-sandbox:latest")
+PAGE = "__JOB_PAGE__"
+ERROR = "__JOB_ERROR__"
+END = "__JOB_END__"
 
 
 def _run(args, timeout=None):
@@ -15,25 +15,25 @@ def _run(args, timeout=None):
 
 
 def _proxy_env():
-    # On the server (OK_USE_PROXIES set), hand the rotating proxy list to the egress proxy so
-    # outbound requests hide our server IP. Locally (flag unset) -> [], direct connect, no effect.
-    if not os.environ.get("OK_USE_PROXIES"):
+    # USE_PROXIES (from .env or the shell) toggles the rotating proxies that hide our IP. Parse it
+    # as a real boolean so USE_PROXIES=0/false DISABLES (a bare non-empty string used to enable).
+    if os.environ.get("USE_PROXIES", "").strip().lower() not in ("1", "true", "yes", "on"):
         return []
-    plist = os.environ.get("OK_PROXIES", "")
+    plist = os.environ.get("PROXIES", "")
     if not plist:
-        pf = os.environ.get("OK_PROXIES_FILE", "proxies.txt")
+        pf = os.environ.get("PROXIES_FILE", "proxies.txt")
         if os.path.exists(pf):
             with open(pf) as f:
                 plist = ",".join(ln.strip() for ln in f if ln.strip())
-    return ["-e", "OK_PROXIES=" + plist] if plist else []
+    return ["-e", "PROXIES=" + plist] if plist else []
 
 
 def run_scraper(code, allow_hosts, idle_timeout=300, hard_cap=1800, memory="1g",
                 cpus="2", on_page=None, max_pages=None):
     rid = uuid.uuid4().hex[:10]
-    net = f"okcage-{rid}"
-    proxy = f"okproxy-{rid}"
-    run_name = f"okrun-{rid}"
+    net = f"cage-{rid}"
+    proxy = f"proxy-{rid}"
+    run_name = f"run-{rid}"
     allow = ",".join(allow_hosts)
     rows, pages, error, logs = [], 0, None, []
     killed = {"reason": None}

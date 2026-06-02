@@ -11,8 +11,8 @@ from job_scraper.generate.recon import (KEEP_CT, JOB_HINTS, _junk, _find_array, 
                       _is_jsonp_api, _unwrap_jsonp)
 
 MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
-LOG_NET = os.environ.get("OK_LOG_NET", "1") != "0"
-DUMP = os.environ.get("OK_DUMP", "1") != "0"  # echo the FULL content fed to the llm per tool call
+LOG_NET = os.environ.get("LOG_NET", "1") != "0"
+DUMP = os.environ.get("DUMP", "1") != "0"  # echo the FULL content fed to the llm per tool call
 OBSERVE_TAG = "__OBSERVE__"  # marks observe snapshots so stale ones can be elided (latest-only)
 PAGE_TAG = "__PAGE__"        # marks goto's lean-HTML payload, same latest-only elision
 
