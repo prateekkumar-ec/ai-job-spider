@@ -176,7 +176,7 @@ def cmd_run(args):
 
 def cmd_exec(args):
     from job_scraper.execute.executor import loop
-    loop(interval=args.interval)
+    loop(interval=args.interval, heal_broken=args.heal)
 
 
 def main():
@@ -195,6 +195,8 @@ def main():
     rg = sub.add_parser("regen"); rg.add_argument("site"); rg.set_defaults(fn=cmd_regen)
     ru = sub.add_parser("run"); ru.add_argument("site"); ru.set_defaults(fn=cmd_run)
     e = sub.add_parser("exec"); e.add_argument("--interval", type=int, default=900)
+    e.add_argument("--heal", action="store_true",
+                   help="also re-generate broken artifacts (uses AI); OFF by default")
     e.set_defaults(fn=cmd_exec)
     args = p.parse_args()
     args.fn(args)

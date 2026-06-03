@@ -19,30 +19,35 @@ def run_once(art):
     listing = (art.get("explorer_input") or {}).get("listing") or {}
     expected = art.get("total_hint") or listing.get("total_hint") or 0
     saved = {"n": 0}
-    prog = {"pages": 0, "rows": 0}
+    prog = {"pages": 0, "rows": 0, "good": 0, "dropped": 0}
 
     def on_page(batch):
         prog["pages"] += 1
         prog["rows"] += len(batch)
-        saved["n"] += store.save_records(normalize(batch, site))
-        pct = f"{prog['rows'] / expected * 100:.0f}%" if expected else "?%"
-        print(f"  [{site}] batch {prog['pages']} | "
-              f"{prog['rows']}/{expected or '?'} [{pct}] saved={saved['n']}")
+        good, dropped = normalize(batch, site)  # model drops rows missing title/description
+        prog["good"] += len(good)
+        prog["dropped"] += dropped
+        saved["n"] += store.save_records(good)  # only GOOD records reach Mongo
+        pct = f"{prog['good'] / expected * 100:.0f}%" if expected else "?%"
+        print(f"  [{site}] batch {prog['pages']} | good {prog['good']}/{expected or '?'} [{pct}] "
+              f"dropped={prog['dropped']} saved={saved['n']}")
 
     res = run_scraper(art["code"], art["allow_hosts"], on_page=on_page,
                       idle_timeout=IDLE_TIMEOUT, hard_cap=HARD_CAP)
-    if res["ok"]:
-        got = len(res["rows"]) if res["rows"] else 0
+    if res["ok"] and prog["good"] > 0:
         incomplete = not res.get("complete", True)
-        pct, partial = store.record_success(site, got, expected, THRESHOLD,
+        pct, partial = store.record_success(site, prog["good"], expected, THRESHOLD,
                                             force_partial=incomplete)
-        return {"site": site, "ok": True, "pages": res["pages"], "rows": got,
-                "saved": saved["n"], "expected": expected,
-                "pct": round(pct, 3) if pct is not None else None,
+        return {"site": site, "ok": True, "pages": res["pages"], "rows": prog["rows"],
+                "good": prog["good"], "dropped": prog["dropped"], "saved": saved["n"],
+                "expected": expected, "pct": round(pct, 3) if pct is not None else None,
                 "killed": res["killed"], "partial": partial}
+    # run errored OR produced zero valid records → treat as failure (heals after the threshold)
     broke = store.mark_failure(site)
-    return {"site": site, "ok": False, "error": res["error"],
-            "killed": res["killed"], "saved": saved["n"], "broke": broke}
+    reason = res["error"] if not res["ok"] else \
+        f"0 valid records ({prog['dropped']} dropped — missing title/description)"
+    return {"site": site, "ok": False, "error": reason, "good": prog["good"],
+            "dropped": prog["dropped"], "saved": saved["n"], "killed": res["killed"], "broke": broke}
 
 
 def heal(art):
@@ -61,7 +66,7 @@ def heal(art):
     return False
 
 
-def loop(interval=900, heal_broken=True):
+def loop(interval=900, heal_broken=False):  # healing uses AI — opt in explicitly
     while True:
         for art in store.active_artifacts():
             print(run_once(art))

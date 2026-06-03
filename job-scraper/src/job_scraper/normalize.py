@@ -1,7 +1,10 @@
 import json
 import hashlib
-from typing import Optional, Any
-from pydantic import BaseModel
+from typing import Optional, Any, Annotated
+from pydantic import BaseModel, StringConstraints
+
+# required + non-empty (whitespace-stripped). Used for the fields a job MUST have to be saved.
+Required = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class Location(BaseModel):
@@ -23,10 +26,10 @@ class Category(BaseModel):
 
 
 class JobContent(BaseModel):
-    title: Optional[str] = None
+    title: Required                 # must be present + non-empty, else the record is dropped
     job_id: Optional[str] = None
     url: Optional[str] = None
-    description: Optional[str] = None
+    description: Required           # must be present + non-empty, else the record is dropped
     posted_date: Optional[str] = None
     employment_type: Optional[str] = None
     contract_type: Optional[str] = None
@@ -48,7 +51,7 @@ class Job(BaseModel):
     source: Optional[str] = None
     source_url: Optional[str] = None
     content_hash: Optional[str] = None
-    job: JobContent = JobContent()
+    job: JobContent                 # always supplied by to_job(); no default (JobContent now requires title/description)
     extra: dict[str, Any] = {}
     raw: dict[str, Any] = {}
 
@@ -106,11 +109,15 @@ def to_job(row, site, source_url=None):
 
 
 def normalize(rows, site, source_url=None):
-    out = []
+    # to_job() raises if the model rejects a row (missing/empty title or description), so only
+    # GOOD records end up in `out`. Returns (good, dropped) so the executor can see/act on it.
+    out, dropped = [], 0
     for r in rows:
-        if isinstance(r, dict):
-            try:
-                out.append(to_job(r, site, source_url))
-            except Exception:
-                continue
-    return out
+        if not isinstance(r, dict):
+            dropped += 1
+            continue
+        try:
+            out.append(to_job(r, site, source_url))
+        except Exception:
+            dropped += 1
+    return out, dropped
