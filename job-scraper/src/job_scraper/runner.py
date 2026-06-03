@@ -3,6 +3,8 @@ import json
 import threading
 import subprocess
 import uuid
+import signal
+import atexit
 
 IMAGE = os.environ.get("SANDBOX_IMAGE", "job-scraper-sandbox:latest")
 PAGE = "__JOB_PAGE__"
@@ -12,6 +14,35 @@ END = "__JOB_END__"
 
 def _run(args, timeout=None):
     return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+
+
+_ACTIVE = set()  # (proxy, net, run_name) for cages currently alive — for signal/exit cleanup
+
+
+def _teardown(proxy, net, run_name):
+    _run(["docker", "rm", "-f", run_name], timeout=20)  # -f: harmless if already gone
+    _run(["docker", "rm", "-f", proxy], timeout=20)
+    _run(["docker", "network", "rm", net], timeout=20)
+
+
+def _reap_active():
+    # tear down every in-flight cage — runs on normal exit AND on SIGTERM (debugger stop / kill),
+    # which otherwise skip run_scraper's finally and strand the proxy container.
+    for entry in list(_ACTIVE):
+        _teardown(*entry)
+        _ACTIVE.discard(entry)
+
+
+def _on_sigterm(signum, frame):
+    _reap_active()
+    os._exit(128 + signum)  # we've cleaned up; leave with the conventional signal exit code
+
+
+atexit.register(_reap_active)
+try:  # SIGINT already reaches the finally via KeyboardInterrupt; SIGTERM does not — catch it.
+    signal.signal(signal.SIGTERM, _on_sigterm)
+except (ValueError, OSError):  # not the main thread (e.g. imported in a worker) — skip
+    pass
 
 
 def _proxy_env():
@@ -37,6 +68,8 @@ def run_scraper(code, allow_hosts, idle_timeout=300, hard_cap=1800, memory="1g",
     allow = ",".join(allow_hosts)
     rows, pages, error, logs = [], 0, None, []
     killed = {"reason": None}
+    entry = (proxy, net, run_name)
+    _ACTIVE.add(entry)  # so SIGTERM/atexit can tear this cage down if our finally is skipped
     try:
         _run(["docker", "network", "create", "--internal", net])
         _run([
@@ -45,7 +78,9 @@ def run_scraper(code, allow_hosts, idle_timeout=300, hard_cap=1800, memory="1g",
             "--memory=256m", "--pids-limit=128",
             "-e", f"ALLOW={allow}", "-e", "PROXY_PORT=8080",
             *_proxy_env(),  # server-only: rotating upstream proxies to hide our IP
-            IMAGE, "python", "/home/runner/proxy.py",
+            # `timeout` so the proxy self-destructs (+ --rm cleans it) even if the host
+            # process is hard-killed before our finally runs — no orphaned cage containers.
+            IMAGE, "timeout", str(hard_cap + 120), "python", "/home/runner/proxy.py",
         ])
         _run(["docker", "network", "connect", net, proxy])
 
@@ -60,7 +95,7 @@ def run_scraper(code, allow_hosts, idle_timeout=300, hard_cap=1800, memory="1g",
             "-e", f"HTTPS_PROXY=http://{proxy}:8080",
             "-e", f"http_proxy=http://{proxy}:8080",
             "-e", f"https_proxy=http://{proxy}:8080",
-            IMAGE, "python", "/home/runner/bootstrap.py",
+            IMAGE, "timeout", str(hard_cap + 120), "python", "/home/runner/bootstrap.py",
         ], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True)
 
@@ -108,8 +143,8 @@ def run_scraper(code, allow_hosts, idle_timeout=300, hard_cap=1800, memory="1g",
             idle_timer["t"].cancel()
             hard_timer.cancel()
     finally:
-        _run(["docker", "rm", "-f", proxy], timeout=20)
-        _run(["docker", "network", "rm", net], timeout=20)
+        _teardown(proxy, net, run_name)
+        _ACTIVE.discard(entry)
 
     reason = killed["reason"]
     ok = error is None and pages > 0
