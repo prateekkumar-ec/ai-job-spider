@@ -66,7 +66,7 @@ CANONICAL_KEYS = {
 }
 
 
-def to_job(row, site, source_url=None):
+def to_job(row, seed_url, source_url=None):
     g = {k: v for k, v in row.items() if k in CANONICAL_KEYS}.get
     extra = {k: v for k, v in row.items()
              if k not in CANONICAL_KEYS
@@ -74,8 +74,10 @@ def to_job(row, site, source_url=None):
     if isinstance(row.get("extra"), dict):
         extra.update(row["extra"])
 
+    # dedup key namespaced on the SEED URL (one artifact == one seed), so the same job from two
+    # different seeds stays distinct.
     basis = "|".join(str(g(k) or "") for k in ("job_id", "job_title", "web_url", "location"))
-    job_ref = hashlib.sha1(f"{site}|{basis}".encode("utf-8", "ignore")).hexdigest()
+    job_ref = hashlib.sha1(f"{seed_url}|{basis}".encode("utf-8", "ignore")).hexdigest()
 
     content = JobContent(
         title=g("job_title"),
@@ -102,13 +104,13 @@ def to_job(row, site, source_url=None):
     content_hash = hashlib.sha1(
         json.dumps({"job": content.model_dump(), "extra": extra},
                    sort_keys=True, default=str).encode("utf-8")).hexdigest()
-    job = Job(job_ref=job_ref, source=site,
+    job = Job(job_ref=job_ref, source=seed_url,
               source_url=row.get("source_url") or source_url,
               content_hash=content_hash, job=content, extra=extra, raw=row)
     return job.model_dump()
 
 
-def normalize(rows, site, source_url=None):
+def normalize(rows, seed_url, source_url=None):
     # to_job() raises if the model rejects a row (missing/empty title or description), so only
     # GOOD records end up in `out`. Returns (good, dropped) so the executor can see/act on it.
     out, dropped = [], 0
@@ -117,7 +119,7 @@ def normalize(rows, site, source_url=None):
             dropped += 1
             continue
         try:
-            out.append(to_job(r, site, source_url))
+            out.append(to_job(r, seed_url, source_url))
         except Exception:
             dropped += 1
     return out, dropped

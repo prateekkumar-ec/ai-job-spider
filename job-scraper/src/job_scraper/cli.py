@@ -58,7 +58,7 @@ def _onboard(url, dumb=False):
     pages = len((rc.get("listing") or {}).get("pages", []))
     print(f"[discover] {pages} listing page(s) captured; "
           f"plan={'yes' if rc.get('plan') else 'n/a'}")
-    store.save_explorer_input(site, rc, url)  # persist NOW — never lose a good explore
+    store.save_explorer_input(url, rc)  # persist NOW — never lose a good explore (keyed by seed url)
     print(f"[store] explorer_input saved; if generate fails, run `job-scraper regen {site}` to retry")
     print("[generate] starting agent loop")
     gen = generate(rc)
@@ -70,7 +70,7 @@ def _onboard(url, dumb=False):
                                       "pages": v.get("pages"),
                                       "row_count": len(v.get("rows") or [])}, default=str)
     sample = (v.get("rows") or [None])[0]
-    store.save_artifact(site, gen["code"], gen["allow_hosts"], url, gen["notes"],
+    store.save_artifact(url, gen["code"], gen["allow_hosts"], gen["notes"],
                         explorer_input=rc, status=status, error=err, tokens=tokens, sample=sample)
     rows, pg = len(v.get("rows") or []), v.get("pages")
     print(f"[tokens] explore={tokens['explore'].get('total', 0)} "
@@ -80,7 +80,8 @@ def _onboard(url, dumb=False):
     else:
         print(f"[store] saved FAILED artifact for {site} — code + explorer_input + error kept "
               f"(debug: job-scraper regen {site})")
-    return {"site": site, "ok": ok, "rows": rows, "pages": pg, "total_tokens": tokens["total"]}
+    return {"site": site, "ok": ok, "rows": rows, "pages": pg,
+            "total_tokens": tokens["total"]}
 
 
 def cmd_onboard(args):
@@ -103,7 +104,7 @@ def cmd_batch(args):
     for i, url in enumerate(urls, 1):
         site = urlparse(url).hostname
         if args.skip_existing:
-            art = store.db().artifacts.find_one({"_id": site}, {"status": 1})
+            art = store.find_artifact(url)
             if art and art.get("status") == "active":
                 print(f"\n=== [{i}/{len(urls)}] {url} — SKIP (already active) ===")
                 results.append({"site": site, "ok": True, "skipped": True})
@@ -136,12 +137,12 @@ def cmd_batch(args):
 def cmd_regen(args):
     from job_scraper.generate.generator import generate
     from job_scraper import store
-    art = store.db().artifacts.find_one({"_id": args.site})
+    art = store.find_artifact(args.seed)
     if not art or not art.get("explorer_input"):
-        print("no stored explorer_input for", args.site)
+        print("no stored explorer_input for", args.seed)
         sys.exit(1)
     rc = art["explorer_input"]
-    print(f"[regen] reusing stored explorer_input for {args.site}, running generate")
+    print(f"[regen] reusing stored explorer_input for {art.get('seed_url')}, running generate")
     gen = generate(rc)
     ok = bool(gen.get("ok") and gen.get("code"))
     status = "active" if ok else "failed"
@@ -151,7 +152,7 @@ def cmd_regen(args):
                                       "pages": v.get("pages"),
                                       "row_count": len(v.get("rows") or [])}, default=str)
     sample = (v.get("rows") or [None])[0]
-    store.save_artifact(args.site, gen["code"], gen["allow_hosts"], art.get("seed_url"),
+    store.save_artifact(art["seed_url"], gen["code"], gen["allow_hosts"],
                         gen["notes"], explorer_input=rc, status=status, error=err,
                         tokens=tokens, sample=sample)
     print(f"[tokens] generate={tokens['generate'].get('total', 0)} "
@@ -167,7 +168,7 @@ def cmd_regen(args):
 def cmd_run(args):
     from job_scraper import store
     from job_scraper.execute.executor import run_once
-    art = store.db().artifacts.find_one({"_id": args.site})
+    art = store.find_artifact(args.seed)
     if not art:
         print("no artifact")
         sys.exit(1)
@@ -192,8 +193,12 @@ def main():
     b.add_argument("--skip-existing", action="store_true",
                    help="skip sites that already have an active artifact (resumable)")
     b.set_defaults(fn=cmd_batch)
-    rg = sub.add_parser("regen"); rg.add_argument("site"); rg.set_defaults(fn=cmd_regen)
-    ru = sub.add_parser("run"); ru.add_argument("site"); ru.set_defaults(fn=cmd_run)
+    rg = sub.add_parser("regen")
+    rg.add_argument("seed", help="seed url (the unique key) or a hostname (newest for that host)")
+    rg.set_defaults(fn=cmd_regen)
+    ru = sub.add_parser("run")
+    ru.add_argument("seed", help="seed url (the unique key) or a hostname (newest for that host)")
+    ru.set_defaults(fn=cmd_run)
     e = sub.add_parser("exec"); e.add_argument("--interval", type=int, default=900)
     e.add_argument("--heal", action="store_true",
                    help="also re-generate broken artifacts (uses AI); OFF by default")

@@ -1,5 +1,6 @@
 import os
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 from pymongo import MongoClient, UpdateOne
 
 _client = None
@@ -16,16 +17,40 @@ def db():
     return _client[os.environ.get("MONGO_DB", "overkill")]
 
 
-def save_explorer_input(site, explorer_input, seed_url=None):
+def _site_of(seed_url):
+    return urlparse(seed_url or "").hostname
+
+
+_artifacts_indexed = False
+
+
+def _artifacts():
+    global _artifacts_indexed
+    coll = db().artifacts
+    if not _artifacts_indexed:  # seed_url is the unique key; partial so legacy/null rows don't collide
+        coll.create_index("seed_url", unique=True,
+                          partialFilterExpression={"seed_url": {"$type": "string"}})
+        _artifacts_indexed = True
+    return coll
+
+
+def find_artifact(handle):
+    # handle may be the exact seed_url, or a hostname (then the newest artifact for that host).
+    return (db().artifacts.find_one({"seed_url": handle})
+            or db().artifacts.find_one({"site": handle}, sort=[("updated_at", -1)]))
+
+
+def save_explorer_input(seed_url, explorer_input):
     # persist a successful explore IMMEDIATELY, before generate runs — so an expensive recon is
     # never lost if generate crashes (e.g. context overflow). Does NOT touch code/status of an
     # existing artifact (status set only on first insert), so it can't clobber a working scraper.
     listing = (explorer_input or {}).get("listing") or {}
-    db().artifacts.update_one(
-        {"_id": site},
+    _artifacts().update_one(
+        {"seed_url": seed_url},
         {"$set": {
-            "explorer_input": explorer_input,
             "seed_url": seed_url,
+            "site": _site_of(seed_url),
+            "explorer_input": explorer_input,
             "total_hint": listing.get("total_hint"),
             "page_size": listing.get("page_size"),
             "explored_at": _now(),
@@ -35,15 +60,16 @@ def save_explorer_input(site, explorer_input, seed_url=None):
     )
 
 
-def save_artifact(site, code, allow_hosts, seed_url, notes="", model=None,
+def save_artifact(seed_url, code, allow_hosts, notes="", model=None,
                   explorer_input=None, status="active", error=None, tokens=None, sample=None):
     listing = (explorer_input or {}).get("listing") or {}
-    db().artifacts.update_one(
-        {"_id": site},
+    _artifacts().update_one(
+        {"seed_url": seed_url},
         {"$set": {
+            "seed_url": seed_url,
+            "site": _site_of(seed_url),
             "code": code,
             "allow_hosts": allow_hosts,
-            "seed_url": seed_url,
             "notes": notes,
             "explorer_input": explorer_input,
             "total_hint": listing.get("total_hint"),
@@ -70,10 +96,10 @@ def broken_artifacts():
     return list(db().artifacts.find({"status": "broken"}))
 
 
-def record_success(site, rows, expected=0, threshold=0.8, force_partial=False):
+def record_success(seed_url, rows, expected=0, threshold=0.8, force_partial=False):
     pct = (rows / expected) if expected else None
     partial = bool(force_partial or (expected and pct is not None and pct < threshold))
-    db().artifacts.update_one({"_id": site}, {"$set": {
+    _artifacts().update_one({"seed_url": seed_url}, {"$set": {
         "fail_count": 0,
         "last_success": _now(),
         "last_rows": rows,
@@ -89,13 +115,13 @@ def partial_artifacts():
     return list(db().artifacts.find({"partial": True}))
 
 
-def mark_failure(site, threshold=3):
+def mark_failure(seed_url, threshold=3):
     art = db().artifacts.find_one_and_update(
-        {"_id": site}, {"$inc": {"fail_count": 1}, "$set": {"updated_at": _now()}},
+        {"seed_url": seed_url}, {"$inc": {"fail_count": 1}, "$set": {"updated_at": _now()}},
         return_document=True)
     if art and art.get("fail_count", 0) >= threshold:
-        db().artifacts.update_one(
-            {"_id": site}, {"$set": {"status": "broken", "updated_at": _now()}})
+        _artifacts().update_one(
+            {"seed_url": seed_url}, {"$set": {"status": "broken", "updated_at": _now()}})
         return True
     return False
 

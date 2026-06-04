@@ -15,7 +15,8 @@ def site_of(url):
 
 
 def run_once(art):
-    site = art["_id"]
+    seed_url = art["seed_url"]
+    site = art.get("site") or site_of(seed_url)  # hostname, for display only
     listing = (art.get("explorer_input") or {}).get("listing") or {}
     expected = art.get("total_hint") or listing.get("total_hint") or 0
     saved = {"n": 0}
@@ -24,7 +25,7 @@ def run_once(art):
     def on_page(batch):
         prog["pages"] += 1
         prog["rows"] += len(batch)
-        good, dropped = normalize(batch, site)  # model drops rows missing title/description
+        good, dropped = normalize(batch, seed_url)  # job_ref namespaced on seed_url; drops bad rows
         prog["good"] += len(good)
         prog["dropped"] += dropped
         saved["n"] += store.save_records(good)  # only GOOD records reach Mongo
@@ -36,14 +37,14 @@ def run_once(art):
                       idle_timeout=IDLE_TIMEOUT, hard_cap=HARD_CAP)
     if res["ok"] and prog["good"] > 0:
         incomplete = not res.get("complete", True)
-        pct, partial = store.record_success(site, prog["good"], expected, THRESHOLD,
+        pct, partial = store.record_success(seed_url, prog["good"], expected, THRESHOLD,
                                             force_partial=incomplete)
         return {"site": site, "ok": True, "pages": res["pages"], "rows": prog["rows"],
                 "good": prog["good"], "dropped": prog["dropped"], "saved": saved["n"],
                 "expected": expected, "pct": round(pct, 3) if pct is not None else None,
                 "killed": res["killed"], "partial": partial}
     # run errored OR produced zero valid records → treat as failure (heals after the threshold)
-    broke = store.mark_failure(site)
+    broke = store.mark_failure(seed_url)
     reason = res["error"] if not res["ok"] else \
         f"0 valid records ({prog['dropped']} dropped — missing title/description)"
     return {"site": site, "ok": False, "error": reason, "good": prog["good"],
@@ -60,8 +61,8 @@ def heal(art):
         ge = (gen or {}).get("usage") or {}
         tokens = {"explore": ex, "generate": ge,
                   "total": ex.get("total", 0) + ge.get("total", 0)}
-        store.save_artifact(art["_id"], gen["code"], gen["allow_hosts"],
-                            art["seed_url"], gen["notes"], explorer_input=rc, tokens=tokens)
+        store.save_artifact(art["seed_url"], gen["code"], gen["allow_hosts"],
+                            gen["notes"], explorer_input=rc, tokens=tokens)
         return True
     return False
 
@@ -72,5 +73,5 @@ def loop(interval=900, heal_broken=False):  # healing uses AI — opt in explici
             print(run_once(art))
         if heal_broken:
             for art in store.broken_artifacts():
-                print({"heal": art["_id"], "ok": heal(art)})
+                print({"heal": art.get("seed_url"), "ok": heal(art)})
         time.sleep(interval)
