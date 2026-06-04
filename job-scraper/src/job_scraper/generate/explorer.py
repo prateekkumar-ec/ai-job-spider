@@ -85,12 +85,18 @@ Work through it:
 4. inspect_request the listing response: JSON, HTML, or JSON whose field holds an HTML
    string? Read item_count and WHERE the items are (which field / which selector).
    Which fields does each listing item already give?
-5. TITLE and DESCRIPTION are REQUIRED for every job. Title is usually in the listing, but
-   the DESCRIPTION almost always lives ONLY on a job's own page — so you MUST open at least
-   one job (goto its url) and save_page('job_detail', calls=[...]) (calls = the per-job data
-   request if there is one, else omit), and CONFIRM the description is there. Open a couple
-   to compare which canonical fields the detail adds (description, JSON-LD). Do NOT conclude
-   the listing is sufficient unless the listing response ITSELF contains the full description.
+5. TITLE and DESCRIPTION are REQUIRED for every job. Title is usually in the listing; the
+   DESCRIPTION almost always lives ONLY on a job's own page. Open a job via a CONTENT control
+   — its title / "view" / "read more" — NOT "Apply"/"Sign in"/"Login"/"Create account", which
+   lead to an ATS auth wall with no description. After goto, READ the HTML it returns and
+   CONFIRM the actual job description text is present BEFORE you call
+   save_page('job_detail', calls=[...]) (calls = the per-job data request if any, else omit).
+   If that page has NO description — a login/sign-in form, an empty/iframe shell, or the wrong
+   page — do NOT save it; go back and reach the description another way: the title link, an
+   in-page "read more"/expander on the card (it may expand in place, no navigation), or a
+   different link. save_page('job_detail') ONLY once you SEE the description in the page. Open
+   a couple to compare which fields the detail adds. Do NOT conclude the listing is sufficient
+   unless the listing response ITSELF contains the full description.
 
 Then call finish: report the `items_selector` you VERIFIED with query() and the `plan`
 (see its description for what it must cover). Do not finish until you have confirmed,
