@@ -1,5 +1,6 @@
 import json
 import re
+from urllib.parse import quote, urlencode
 
 # JSONP padding: an optional /**/ comment then callbackName( ... ). Specific enough that plain
 # JSON/JSON-LD (which starts with { or [) never matches.
@@ -26,6 +27,16 @@ def show(label, value, n=400):
     else:
         body = repr(value)[:n]
     print(f"[show] {label}: <{t}> {body}", flush=True)
+
+
+def enc(value):
+    # percent-encode ONE path piece built from scraped data so a '/', space or '&' inside it
+    # can't corrupt the URL path (they become %2F/%20/%26) and silently fetch the WRONG page.
+    # Build the URL in whatever shape the site uses — path, query, id position are all yours —
+    # just wrap each DATA-derived piece:  f"{base}/de/job/{utility.enc(title)}-{city}/{job_id}"
+    # Encoding MUST happen here at construction: once the URL is a string, a data '/' is
+    # indistinguishable from a path separator and nothing downstream (hitweb) can fix it.
+    return quote(str(value), safe="")
 
 
 def _repair_at(text, e):
