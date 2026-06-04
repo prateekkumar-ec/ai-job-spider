@@ -58,9 +58,13 @@ INPUTS — a PLAN plus the RECON DATA it was built from:
   request to send and what to parse.
 
 CONTRACT — define a SYNCHRONOUS generator scrape() (`def`, NOT `async def` — no asyncio) that
-YIELDS batches, each a list[dict] of job records. Do NOT return one big list and never call
-scrape() yourself at module level. The host saves each batch as it is yielded, so yield as you
-go (bounded memory, survives timeouts). One yielded batch == one "page" to the verifier, so:
+YIELDS batches, each a list[dict] of job records. Do NOT return one big list. ONLY define
+scrape() — never run it yourself (no `scrape()`, `list(scrape())`, `for x in scrape()`). The
+HOST calls it once and consumes the yields; your show() probes print while it does, so calling
+it yourself is pointless and is stripped before exec. If a run shows your logs but a traceback
+inside scrape() — that is the host running you correctly; FIX the exception, you were not "run
+directly". The host saves each batch as it is yielded, so yield as you go (bounded memory,
+survives timeouts). One yielded batch == one "page" to the verifier, so:
   * paginated listing: fetch a page, build ALL its records, yield them as ONE batch, then move
     to the next page. Do NOT yield per record — fragmenting a page into many small batches makes
     pagination look stalled (the verifier reaches its page cap while still inside page 1).
@@ -134,6 +138,10 @@ detail ONLY if the listing already carries every needed field (e.g. a rich JSON 
   'network_call'. Do NOT grab a listing field like apply_url/applyUrl pointing to an EXTERNAL
   apply/login host — it isn't the content page and isn't allowlisted (the fetch fails closed).
   The host/shape you fetch must equal detail.samples'.
+- When ANY path piece is built from data (a title/slug), wrap it in utility.enc(value) — NEVER a
+  bare f-string: it percent-encodes that piece so a '/'/space/'&' in a title can't corrupt the
+  path and silently fetch the WRONG page (a frequent cause of missing descriptions). Then CONFIRM
+  the fetched page is the right job (title/id matches the listing) before trusting it.
 - CONFIRM what the detail fetch returned, then parse — do NOT assume a format:
     * HTML: parse with lxml/parsel. For JSON-LD, SELECT the <script type="application/ld+json">
       element and pass ITS TEXT to utility.loads(); else use detail-page selectors. (`json_ld`
@@ -341,7 +349,7 @@ def generate(rc, max_iters=20):
     total_hint = listing.get("total_hint") or 0
     page_size = listing.get("page_size") or 0
 
-    verify_pages = 3
+    verify_pages = 2  # enough to confirm pagination advances (page 1 -> page 2 differs)
     expect_multi = bool(total_hint and page_size and total_hint > page_size)
     cookie_names = [c.get("name") for c in (rc.get("cookies") or [])]
 
@@ -352,11 +360,26 @@ def generate(rc, max_iters=20):
             return True, "single-page site, ok"
         if res.get("pages", 0) < 2:
             return False, "only one page fetched — pagination did not advance"
-        ids = {(r.get("web_url") or r.get("job_id") or i)
-               for i, r in enumerate(res["rows"])}
-        if len(ids) <= page_size:
-            return False, "page 2 looks identical to page 1 — pagination not advancing"
+        real = [r.get("web_url") or r.get("job_id") for r in res["rows"]]
+        real = [x for x in real if x]  # judge by REAL ids only (ignore rows lacking a stable id)
+        # Advancement is about REPEATS, not count: if later pages repeat page 1, the same id
+        # appears twice and unique ids collapse toward one page's worth (a full repeat ≈ 50%
+        # duplicates). Require >40% dupes before failing, so a lossy-but-distinct run (coverage
+        # handles that) or a stray "featured" job that legitimately recurs doesn't trip it. No
+        # stable id → can't judge, so don't block; coverage still guards quantity.
+        if real and len(set(real)) < len(real) * 0.6:
+            return False, "later pages repeat page 1's records — pagination not advancing"
         return True, "pagination advances across pages"
+
+    def coverage(res):
+        # Fraction of listed jobs that actually became records. Each listing item should yield ONE
+        # record, so rows/page should ≈ page_size; a big shortfall means jobs are being DROPPED
+        # (a detail fetch/parse failing for some — a constructed URL hitting the wrong page, or
+        # json_ld missing on a backend). Returns None when we can't judge (page_size unknown).
+        rows, pages = res.get("rows") or [], res.get("pages") or 0
+        if not (page_size and pages):
+            return None
+        return (len(rows) / pages) / page_size
 
     user = {
         "PLAN": rc.get("plan"),
@@ -410,10 +433,13 @@ def generate(rc, max_iters=20):
                 res = run_scraper(args["code"], allow, max_pages=verify_pages)
                 last = (args["code"], res)
                 good, why = paginates_ok(res)
-                sig = (res.get("ok"), (res.get("error") or "")[:300],
-                       len(res.get("rows") or []), good,
-                       "\n".join((res.get("logs") or [])[-6:])[:800])
-                stuck = stuck + 1 if sig == prev_sig else 0  # consecutive IDENTICAL results
+                err = (res.get("error") or "").strip()
+                # key the streak on the STABLE outcome (exception MESSAGE, not the volatile
+                # traceback head / body-length / code length) so near-identical failures count
+                # as no progress and the breaker actually fires.
+                err_sig = err.splitlines()[-1][:200] if err else ""
+                sig = (res.get("ok"), len(res.get("rows") or []), good, err_sig)
+                stuck = stuck + 1 if sig == prev_sig else 0  # consecutive same-outcome results
                 prev_sig = sig
                 print(f"   ⤷ sandbox: ok={res['ok']} pages={res['pages']} "
                       f"rows={len(res['rows'] or [])} pagination_ok={good} | {why}")
@@ -452,12 +478,29 @@ def generate(rc, max_iters=20):
                         f"({stuck + 1}x in a row). Repeating won't help — change something "
                         "FUNDAMENTAL (a different endpoint/data_source, harvest the session/"
                         "tokens differently) or STOP. One more identical result ends the run.")
+                cov = coverage(res)
+                if cov is not None and res.get("ok") and preview["row_count"] and cov < 0.8:
+                    preview["coverage_warning"] = (
+                        f"~{len(res['rows']) // max(res['pages'], 1)} records/page but the listing "
+                        f"page_size is {page_size} — you are DROPPING ~{round((1 - cov) * 100)}% of "
+                        "jobs. EVERY listed job should yield one record; the missing ones are likely "
+                        "failing the detail fetch/parse (a built URL hitting the WRONG page — wrap "
+                        "data path-pieces in utility.enc() — or json_ld absent on a backend, needing "
+                        "a fallback). show() the jobs that produce NO record and fix before finalizing.")
                 messages.append({"role": "tool", "tool_call_id": tc.id,
                                  "content": json.dumps(preview)[:8000]})  # truncated for the llm
             elif tc.function.name == "finalize":
                 print(f"   → finalize ({len(args.get('code') or '')} chars)")
                 verify = run_scraper(args["code"], allow, max_pages=verify_pages)
                 good, why = paginates_ok(verify)
+                cov = coverage(verify)
+                if good and cov is not None and cov < 0.5:  # don't ship a lossy scraper
+                    good = False
+                    why = (f"low coverage — ~{len(verify['rows']) // max(verify['pages'], 1)} "
+                           f"records/page vs page_size {page_size}: ~{round((1 - cov) * 100)}% of "
+                           "jobs are being dropped. Each listed job must yield one record — wrap "
+                           "data URL pieces in utility.enc() and add a fallback where the detail "
+                           "parse fails, then finalize.")
                 last = (args["code"], verify)
                 print(f"   ⤷ finalize verify: ok={verify['ok']} pages={verify['pages']} "
                       f"rows={len(verify['rows'] or [])} pagination_ok={good} | {why}")
