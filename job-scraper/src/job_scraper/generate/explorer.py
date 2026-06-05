@@ -652,7 +652,7 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq)
         out.update(_body_view(e["response"], e["content_type"]))
         return out
 
-    observe_js = """
+    observe_js = r"""
     () => {
       const vis = e => { const r=e.getBoundingClientRect();
         const s=getComputedStyle(e);
@@ -689,7 +689,49 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq)
         } else elements.push(mk(e));                  // heterogeneous / <=5 → keep all
         if (elements.length >= CAP) break;
       }
-      return {url:location.href, title:document.title, headings:heads, elements};
+      const out = {url:location.href, title:document.title, headings:heads, elements};
+      // Pagination is sometimes built from NON-semantic <span>/<div> made clickable ONLY by JS: no
+      // href, no role, no tabindex — the handler is attached via addEventListener, which is invisible
+      // to the DOM and to the scan above. A human only knows they're clickable because they're STYLED
+      // that way, so we key on that same signal — cursor:pointer — and collect the TOP of each pointer
+      // region (the control itself, not its inner icon) that ALSO looks like a pager (a page number,
+      // an arrow glyph, or a pager-ish class/aria). These are GUESSES that MIGHT be the pager; the
+      // model must click(ref=N) and verify by the result. We skip anything already ref'd by the scan
+      // above, and give each guess its OWN ref — so a ref is NEVER in both lists.
+      const clsOf = el => (el && el.className && el.className.toString) ? el.className.toString() : '';
+      const pagerWord = /pag(e|inat)|pager|next|prev|previous/i;
+      const pagerLike = e => {
+        const t = (e.innerText||'').trim();
+        if (t && t.length <= 4 && (/^\d{1,4}$/.test(t) || /^[‹›«»<>←→]$/.test(t))) return true; // "2","›"
+        return pagerWord.test(clsOf(e)) || pagerWord.test(e.getAttribute('aria-label')||'');
+      };
+      const maybe = [];
+      for (const e of document.querySelectorAll('a,button,span,div,li')) {
+        if (maybe.length >= 25) break;
+        if (e.getAttribute('data-ok-ref') !== null) continue;          // already shown above — no dup ref
+        if (e.matches('a[href],button,[role=button],[role=link],input,select,textarea')) continue; // semantic = the scan's job
+        let s; try { s = getComputedStyle(e); } catch(_) { continue; }
+        if (s.cursor !== 'pointer' || s.visibility==='hidden' || s.display==='none') continue;
+        const r = e.getBoundingClientRect(); if (!(r.width||r.height)) continue;
+        let ps; try { ps = e.parentElement ? getComputedStyle(e.parentElement) : null; } catch(_) { ps = null; }
+        if (ps && ps.cursor === 'pointer') continue;                   // inner part of a bigger control
+        if (!pagerLike(e)) continue;                                   // doesn't look like a pager item
+        e.setAttribute('data-ok-ref', ref);
+        const c = clsOf(e).toLowerCase();
+        maybe.push({ref, tag:e.tagName.toLowerCase(), text:(e.innerText||'').trim().slice(0,20),
+                    cls:clsOf(e).slice(0,70), aria:e.getAttribute('aria-label'),
+                    disabled: c.includes('disabl') || e.getAttribute('aria-disabled')==='true'});
+        ref++;
+      }
+      if (maybe.length) {
+        out.maybe_pagination_note = "GUESS: these are NOT links/buttons — they are <span>/<div> " +
+          "styled clickable (cursor:pointer) that LOOK like pagination items (page number / arrow / " +
+          "pager class), likely wired by JS so the normal scan can't confirm them. They MIGHT be the " +
+          "pager. Try click(ref=N) on the 'next' one and VERIFY by the triggered request / changed " +
+          "items; if nothing changes, they are not it.";
+        out.maybe_pagination = maybe;
+      }
+      return out;
     }
     """
 
@@ -791,7 +833,11 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq)
                       "(from a prior candidates list). Omit on the first call."}}, []),
         fn("observe", "See the current page structure: url, title, headings, and every "
            "interactive element with a stable `ref`. Use click(ref=N) to act on one. "
-           "Call before clicking or whenever you need to know what is on the page.", {}, []),
+           "Call before clicking or whenever you need to know what is on the page. When "
+           "pagination is built from non-link JS controls the normal scan can't see, observe "
+           "may also add `maybe_pagination` — GUESSED pager controls (cursor:pointer spans that "
+           "look like page numbers/arrows), each with its own ref; try click(ref=N) and verify "
+           "by the result.", {}, []),
         fn("query", "Run a CSS selector against the LIVE DOM; returns the match COUNT plus "
            "a few sample elements (text/href/html). Use it to find and COUNT the real job "
            "items and to tell featured/recommended widgets apart from the regular list. "
@@ -926,7 +972,9 @@ def _result_summary(name, out):
     if name == "observe":
         els = out.get("elements") or []
         roles = ", ".join(f"{v} {k}" for k, v in Counter(e.get("role") for e in els).most_common(4))
-        return f"{len(els)} elements ({roles}) | {len(out.get('headings') or [])} headings"
+        mp = out.get("maybe_pagination") or []
+        extra = f" | {len(mp)} maybe-pager" if mp else ""
+        return f"{len(els)} elements ({roles}) | {len(out.get('headings') or [])} headings{extra}"
     if name == "query":
         src = f" [{out['source']}]" if out.get("source") else ""
         head = f"'{out.get('selector')}' count={out.get('count')}{src}"
