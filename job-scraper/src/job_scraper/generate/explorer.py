@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
 from openai import OpenAI
 from playwright.sync_api import sync_playwright
-from job_scraper.generate.recon import (KEEP_CT, JOB_HINTS, _junk, _find_array, useful_cookies,
+from job_scraper.generate.recon import (KEEP_CT, _junk, _find_array, useful_cookies,
                       _is_jsonp_api, _unwrap_jsonp)
 
 MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
@@ -24,6 +24,11 @@ builds the scraper (you do not write it). It only sees what you report, so every
 the call the jobs come from, its shape, the selector, the page size, how pagination
 advances, the detail pages — must be something you ACTUALLY observed, never a guess. A
 guessed param/selector/field becomes a broken scraper.
+
+You are AUTONOMOUS — there is NO human to talk to. NEVER ask questions or for confirmation
+("Would you like…", "Shall I…"); no one will answer. Every turn, ACT by calling a tool (or
+finish); don't narrate a plan and wait. Repeating the same tool call won't change anything —
+do something different.
 
 On EVERY tool call set "reason" to a short first-person narration of what you just
 observed and what you are about to do, e.g. "Looks like the home page, looking for a
@@ -343,55 +348,7 @@ def _ld_from_html(html):
     return [s.strip() for s in out if s.strip()][:3]
 
 
-def _job_id(url):
-    ids = re.findall(r"\d{4,}", url or "")
-    return ids[-1] if ids else None
-
-
-def _call_has_jobs(e):
-    # a real listing/detail data call: its body has multiple job links or a JSON array of objects
-    s = e.get("response") or ""
-    return s.count("/job") >= 2 or bool(e.get("has_array"))
-
-
-def _json_ld(page):
-    out = []
-    try:
-        for s in page.query_selector_all('script[type="application/ld+json"]'):
-            t = (s.inner_text() or "").strip()
-            if t and len(t) < 20000:
-                out.append(t)
-    except Exception:
-        pass
-    return out[:3]
-
-
-def _job_card(page):
-    hrefs = []
-    for a in page.query_selector_all("a[href]"):
-        h = a.get_attribute("href") or ""
-        if any(k in h.lower() for k in JOB_HINTS) and len(h) > 8:
-            hrefs.append(h)
-    if not hrefs:
-        return None, None
-    segs = Counter()
-    for h in hrefs:
-        parts = [p for p in urlparse(h).path.split("/") if p]
-        if parts:
-            segs[parts[0]] += 1
-    token = segs.most_common(1)[0][0] if segs else None
-    selector = f'a[href*="/{token}/"]' if token else "a[href]"
-    sample = None
-    try:
-        el = page.query_selector(selector)
-        if el:
-            sample = el.evaluate("e => (e.closest('li,article,tr,div') || e).outerHTML")
-    except Exception:
-        pass
-    return selector, (sample or "")[:4000]
-
-
-def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending):
+def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
     def entry_view(e, i):
         return {"index": i, "method": e["method"], "url": e["url"][:120],
                 "ct": e["content_type"].split(";")[0], "status": e["status"],
@@ -399,29 +356,47 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending):
                 "anchors": e["anchor_count"], "has_body": bool(e["post_data"])}
 
     def _since(start):
-        return [entry_view(e, i) for i, e in enumerate(captured) if i >= start]
+        # attribute by request START (seq), not capture order: a slow XHR dispatched by THIS action
+        # but completing during a LATER one still belongs HERE, and the later action won't steal it.
+        return [entry_view(e, i) for i, e in enumerate(captured) if e.get("seq", 0) > start]
 
-    def _settle(idle=0.6, max_wait=8.0):
-        # after an action, wait until the network is genuinely IDLE (no in-flight requests)
-        # for `idle`s — so a SLOW request still pending (e.g. a jobs API that responds AFTER
-        # fast sibling calls like personalization) finishes and is captured before we report
-        # triggered_requests. Capped at max_wait (a long-poll that never idles won't hang us;
-        # the slow call lands within it). Keys on in-flight count, NOT capture-quiet: a request
-        # still loading is NOT "quiet".
+    def _reqs(start):
+        # what an action reports: the requests it captured PLUS how many are STILL in-flight. So
+        # "0 reqs, 1 pending" = a request WAS triggered but is slow (wait / re-observe / inspect it
+        # once it lands), while "0 reqs, 0 pending" = nothing fired (likely client-side rendering).
+        tr = _since(start)
+        out = {"triggered_requests": tr, "pending_requests": len(req_seq)}
+        if not tr and req_seq:
+            out["requests_note"] = ("a request is still IN-FLIGHT (slow) — it WAS triggered; "
+                "inspect_request/observe once it lands or re-run this action. Do NOT conclude this "
+                "control does nothing. (If pending stays 0 with 0 reqs, it is client-side, no fetch.)")
+        return out
+
+    def _settle(idle=0.6, max_wait=8.0, grace=1.0):
+        # after an action, wait until the network is genuinely IDLE (no in-flight requests) for
+        # `idle`s — so a SLOW request still pending (e.g. a jobs API that responds AFTER fast
+        # sibling calls) finishes and is captured before we report triggered_requests. The `grace`
+        # window is the key fix for the click-then-scroll race: a click's XHR often fires a BEAT
+        # LATER (debounce / microtask / latency), so we refuse to call it "idle" until grace has
+        # elapsed — otherwise we'd snapshot 0 reqs before the request even starts and the next
+        # action would capture it. Capped at max_wait (a long-poll won't hang us).
         deadline = time.time() + max_wait
+        t0 = time.time()
         idle_since = None
         while time.time() < deadline:
             page.wait_for_timeout(150)
-            if pending["n"] <= 0:
-                if idle_since is None:
-                    idle_since = time.time()
-                elif time.time() - idle_since >= idle:
-                    break
-            else:
+            if req_seq:  # requests still in-flight (req_seq holds started-but-not-finished)
                 idle_since = None
+                continue
+            if time.time() - t0 < grace:  # still in grace — the request may not have fired yet
+                continue
+            if idle_since is None:
+                idle_since = time.time()
+            elif time.time() - idle_since >= idle:
+                break
 
     def goto(url):
-        start = len(captured)
+        start = seq["n"]
         page.goto(url, wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(2500)
         dismissed = _dismiss_consent(page)  # consent banners appear on navigation; clear proactively
@@ -439,7 +414,7 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending):
                 "dismissed_overlay": overlay,
                 "html": _lean_html(content, max_chars=16000),
                 "html_full_length": len(content),
-                "triggered_requests": _since(start)}
+                **_reqs(start)}
 
     def _show(el, mode):
         try:
@@ -491,11 +466,11 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending):
         nav.append(f"click {label} ({method}) -> {page.url}")
         return {"ok": True, "method": method, "url": page.url,
                 "url_changed": page.url != old, "title": page.title(),
-                "triggered_requests": _since(start)}
+                **_reqs(start)}
 
     def click(text=None, selector=None, index=None, ref=None):
         old = page.url
-        start = len(captured)
+        start = seq["n"]
         cleared = _dismiss_overlay(page)  # a pop-up may have appeared since the last action — clear it first
         if cleared:
             print(f"[overlay] dismissed {cleared}")
@@ -511,7 +486,7 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending):
         cands = page.evaluate(match_js, {"text": text, "selector": selector})
         if not cands:
             return {"ok": False, "error": "no element matched", "url": page.url,
-                    "url_changed": False, "triggered_requests": _since(start)}
+                    "url_changed": False, **_reqs(start)}
         if index is None and len(cands) > 1:
             return {"ok": False, "need_choice": True, "candidates": cands,
                     "note": "multiple elements matched — call click again with index=N for "
@@ -536,7 +511,7 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending):
         nav.append(f"click {selector or text}#{idx} ({method}) -> {page.url}")
         res = {"ok": True, "method": method, "clicked": cands[idx], "url": page.url,
                "url_changed": page.url != old, "title": page.title(),
-               "triggered_requests": _since(start), "candidates": cands}
+               **_reqs(start), "candidates": cands}
         if cleared:
             res["dismissed_overlay"] = cleared
         return res
@@ -550,22 +525,22 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending):
             return {"ok": False, "error": str(e)[:300]}
 
     def press(key):
-        start = len(captured)
+        start = seq["n"]
         try:
             page.keyboard.press(key)
             _settle()  # a keypress (e.g. Enter) can fire a slow search/listing XHR
             nav.append(f"press {key}")
-            return {"ok": True, "url": page.url, "triggered_requests": _since(start)}
+            return {"ok": True, "url": page.url, **_reqs(start)}
         except Exception as e:
             return {"ok": False, "error": str(e)[:300]}
 
     def scroll(times=3):
-        start = len(captured)
+        start = seq["n"]
         for _ in range(min(times, 6)):
             page.mouse.wheel(0, 12000)
             page.wait_for_timeout(1000)
         _settle()  # lazy-load XHRs can arrive after the scroll settles
-        return {"ok": True, "triggered_requests": _since(start)}
+        return {"ok": True, **_reqs(start)}
 
     def get_links(contains=None):
         def scan():
@@ -887,13 +862,16 @@ def _result_summary(name, out):
         return str(out)[:120]
     if "error" in out:
         return f"error: {str(out['error'])[:100]}"
+
+    def reqline(o):  # "N reqs, M pending" — always show pending, even 0
+        n, p = len(o.get("triggered_requests") or []), o.get("pending_requests") or 0
+        return f"{n} reqs, {p} pending"
     if name == "goto":
         full = out.get("html_full_length") or 0
         trimmed = len(out.get("html") or "")
         pct = f" [{100 * (1 - trimmed / full):.0f}% smaller]" if full else ""
         return (f"{(out.get('url') or '')[:70]} | html ~{_approx_tokens(full)}->"
-                f"~{_approx_tokens(trimmed)} tok{pct} | "
-                f"{len(out.get('triggered_requests') or [])} reqs")
+                f"~{_approx_tokens(trimmed)} tok{pct} | {reqline(out)}")
     if name == "observe":
         els = out.get("elements") or []
         roles = ", ".join(f"{v} {k}" for k, v in Counter(e.get("role") for e in els).most_common(4))
@@ -911,14 +889,14 @@ def _result_summary(name, out):
         if out.get("need_choice"):
             return f"{len(out.get('candidates') or [])} candidates — pick index"
         ch = "url changed" if out.get("url_changed") else "no nav"
-        return f"{out.get('method')} | {ch} | {len(out.get('triggered_requests') or [])} reqs"
+        return f"{out.get('method')} | {ch} | {reqline(out)}"
     if name == "get_links":
         return f"{out.get('count')} links"
     if name == "save_page":
         return (f"saved {out.get('kind')} calls={out.get('calls')} | "
                 f"listing={out.get('listing_snapshots')} detail={out.get('detail_snapshots')}")
     if "triggered_requests" in out:
-        return f"ok | {len(out['triggered_requests'])} reqs"
+        return f"ok | {reqline(out)}"
     return ", ".join(f"{k}={str(v)[:40]}" for k, v in out.items())[:140]
 
 
@@ -960,17 +938,21 @@ def explore(url, max_steps=40):
     slow_mo = int(os.environ.get("SLOWMO", "0"))
     client = OpenAI()
     captured, nav, snapshots = [], [], {}
-    pending = {"n": 0}  # in-flight request count, so _settle can wait for slow XHRs to land
+    seq = {"n": 0}      # monotonic request-START counter
+    req_seq = {}        # request -> seq it was DISPATCHED at; also the live IN-FLIGHT set (a request
+    #                     stays in here from start until requestfinished/failed), so len(req_seq) is
+    #                     the in-flight count _settle waits on — no separate counter needed.
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=headless, slow_mo=slow_mo)
         ctx = browser.new_context()
         page = ctx.new_page()
 
-        def _req_started(_):
-            pending["n"] += 1
+        def _req_started(req):
+            seq["n"] += 1
+            req_seq[req] = seq["n"]  # tag with start order + mark in-flight
 
-        def _req_ended(_):
-            pending["n"] = max(0, pending["n"] - 1)
+        def _req_ended(req):
+            req_seq.pop(req, None)   # finished/failed -> no longer in-flight
 
         page.on("request", _req_started)
         page.on("requestfinished", _req_ended)
@@ -978,6 +960,10 @@ def explore(url, max_steps=40):
 
         def on_response(resp):
             req = resp.request
+            # read the start-seq NOW, before _drop_reason()'s resp.text() blocks on the body —
+            # during that wait `requestfinished` fires and _req_ended pops req from req_seq, so a
+            # later lookup would read 0 and _since() would drop this (already-captured) call.
+            req_start_seq = req_seq.get(req, 0)
             url = req.url
             ct = (resp.headers.get("content-type", "") or "").lower()
 
@@ -996,7 +982,7 @@ def explore(url, max_steps=40):
                 except Exception:
                     has_array = False
                 captured.append({
-                    "url": url, "method": req.method,
+                    "url": url, "method": req.method, "seq": req_start_seq,
                     "status": resp.status, "request_headers": dict(req.headers),
                     "post_data": req.post_data, "content_type": ct,
                     "size": len(body), "has_array": has_array,
@@ -1009,7 +995,7 @@ def explore(url, max_steps=40):
                 log("drop-err")
 
         page.on("response", on_response)
-        tools, handlers = _build_tools_and_handlers(page, ctx, captured, nav, snapshots, pending)
+        tools, handlers = _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq)
 
         messages = [{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": f"Base URL: {url}\nDiscover the job listing flow."}]

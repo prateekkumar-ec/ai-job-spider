@@ -39,6 +39,43 @@ def enc(value):
     return quote(str(value), safe="")
 
 
+def _ld_blocks(html):
+    # extract the raw text of every <script type="application/ld+json"> block. Prefer lxml (robust
+    # to attribute quoting/order/case and malformed markup); fall back to regex only if lxml fails.
+    try:
+        from lxml import html as _lh
+        xp = ('//script[contains(translate(@type,'
+              '"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),"ld+json")]/text()')
+        return _lh.fromstring(html or "").xpath(xp)
+    except Exception:
+        return re.findall(r'<script[^>]*ld\+json[^>]*>(.*?)</script>', html or "", re.S | re.I)
+
+
+def jobposting(html):
+    # Return the JobPosting JSON-LD object from an HTML page, or None. Pages routinely embed
+    # SEVERAL <script type="application/ld+json"> blocks (Organization, BreadcrumbList, WebSite...)
+    # and the JobPosting is frequently NOT the first — so scan ALL of them and pick by @type rather
+    # than blindly taking script #1 (the usual cause of an empty description). Handles a block that
+    # is a single object, a list of objects, or wraps them under @graph; uses the tolerant loads().
+    for raw in _ld_blocks(html):
+        try:
+            data = loads(raw.strip())
+        except Exception:
+            continue
+        if isinstance(data, dict) and isinstance(data.get("@graph"), list):
+            nodes = data["@graph"]
+        elif isinstance(data, list):
+            nodes = data
+        else:
+            nodes = [data]
+        for node in nodes:
+            if isinstance(node, dict):
+                t = node.get("@type")
+                if t == "JobPosting" or (isinstance(t, list) and "JobPosting" in t):
+                    return node
+    return None
+
+
 def _repair_at(text, e):
     # fix exactly the spot json.loads tripped on: a raw control char, or a stray unescaped
     # quote inside a string (e.g. raw HTML dumped unescaped into a JSON-LD "description").
