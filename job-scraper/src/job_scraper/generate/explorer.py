@@ -30,6 +30,12 @@ You are AUTONOMOUS — there is NO human to talk to. NEVER ask questions or for 
 finish); don't narrate a plan and wait. Repeating the same tool call won't change anything —
 do something different.
 
+If goto returns "blocked" (an anti-bot/Cloudflare challenge wall), the headless browser
+CANNOT pass it and its HTML is useless — try at most ONE alternative URL/host, then call
+abort(cause=...). Do NOT loop on goto or finish against a wall: you cannot finish without a
+real job detail page, so retrying finish on an inaccessible site only burns steps. abort is
+ONLY for a genuinely inaccessible site — a reachable site is always finished, never aborted.
+
 On EVERY tool call set "reason" to a short first-person narration of what you just
 observed and what you are about to do, e.g. "Looks like the home page, looking for a
 careers link", "Counting the real job cards to see how many a page holds", "No job
@@ -348,6 +354,33 @@ def _ld_from_html(html):
     return [s.strip() for s in out if s.strip()][:3]
 
 
+# Anti-bot interstitials (Cloudflare / Akamai / PerimeterX / DataDome / Imperva). A headless browser
+# routinely trips these JS/Turnstile challenges and CANNOT pass them — the page never becomes the real
+# site, so its HTML is useless for recon and every further step is wasted. We detect it so the explorer
+# can BAIL fast (abort) instead of looping. NOTE: the browserless scraper uses curl_cffi browser
+# impersonation, which often DOES pass these — so a block here means "this browser recon can't proceed",
+# not necessarily "the site is unscrapeable".
+_BLOCK_TITLES = ("just a moment", "attention required", "access denied", "checking your browser",
+                 "pardon our interruption", "you have been blocked", "verifying you are human",
+                 "one moment", "one more step", "please wait")
+_BLOCK_MARKERS = ("cf-browser-verification", "challenge-platform", "_cf_chl_opt", "cf_chl_",
+                  "/cdn-cgi/challenge", "cf-turnstile", "px-captcha", "/_px/", "datadome",
+                  "geo.captcha-delivery.com", "perimeterx", "_incapsula_", "incap_ses",
+                  "enable javascript and cookies to continue")
+
+
+def _blocked_reason(title, html):
+    # Return a short reason string if this looks like a bot-challenge wall, else None.
+    t = (title or "").strip().lower()
+    if t and any(b in t for b in _BLOCK_TITLES):
+        return f"bot-challenge wall (title: {title.strip()[:60]!r})"
+    low = (html or "")[:8000].lower()
+    for m in _BLOCK_MARKERS:
+        if m in low:
+            return f"bot-challenge wall (marker: {m})"
+    return None
+
+
 def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
     def entry_view(e, i):
         return {"index": i, "method": e["method"], "url": e["url"][:120],
@@ -410,11 +443,21 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq)
             content = page.content()
         except Exception:
             content = ""
-        return {"ok": True, "url": page.url, "title": page.title(), "dismissed": dismissed,
-                "dismissed_overlay": overlay,
-                "html": _lean_html(content, max_chars=16000),
-                "html_full_length": len(content),
-                **_reqs(start)}
+        title = page.title()
+        res = {"ok": True, "url": page.url, "title": title, "dismissed": dismissed,
+               "dismissed_overlay": overlay,
+               "html": _lean_html(content, max_chars=16000),
+               "html_full_length": len(content),
+               **_reqs(start)}
+        blocked = _blocked_reason(title, content)
+        if blocked:
+            res["blocked"] = blocked
+            res["blocked_note"] = (
+                "This is an anti-bot challenge wall, NOT the real site — a headless browser cannot "
+                "pass it, so this HTML is useless for recon. Try at most ONE alternative (a "
+                "different careers URL/host). If the wall persists, call abort(cause=...) NOW — do "
+                "NOT keep retrying goto/finish, that only wastes steps.")
+        return res
 
     def _show(el, mode):
         try:
@@ -779,6 +822,13 @@ def _build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq)
         fn("inspect_request", "Full detail of one captured request by its index "
            "(indexes come from the triggered_requests that goto/click/scroll return).",
            {"index": {"type": "integer"}}, ["index"]),
+        fn("abort", "Give up exploration because the site is genuinely INACCESSIBLE to this "
+           "browser — an anti-bot/Cloudflare challenge wall you cannot get past, or a page that "
+           "never yields real content after real attempts. Use ONLY as a last resort: a reachable "
+           "site is NEVER aborted (open a job detail page and finish instead). This ends the run "
+           "and reports failure — it does not produce a scraper.",
+           {"cause": {"type": "string", "description": "why the site can't be explored, e.g. "
+                      "'Cloudflare bot challenge the headless browser cannot pass'"}}, ["cause"]),
         fn("finish", "Declare the discovered flow and end exploration. The listing/detail "
            "pages themselves come from the save_page snapshots you took.",
            {"listing_data_source": {"type": "string", "enum": ["page", "network_call"],
@@ -870,8 +920,9 @@ def _result_summary(name, out):
         full = out.get("html_full_length") or 0
         trimmed = len(out.get("html") or "")
         pct = f" [{100 * (1 - trimmed / full):.0f}% smaller]" if full else ""
+        blk = f" | ⛔ {out['blocked']}" if out.get("blocked") else ""
         return (f"{(out.get('url') or '')[:70]} | html ~{_approx_tokens(full)}->"
-                f"~{_approx_tokens(trimmed)} tok{pct} | {reqline(out)}")
+                f"~{_approx_tokens(trimmed)} tok{pct} | {reqline(out)}{blk}")
     if name == "observe":
         els = out.get("elements") or []
         roles = ", ".join(f"{v} {k}" for k, v in Counter(e.get("role") for e in els).most_common(4))
@@ -1006,6 +1057,7 @@ def explore(url, max_steps=40):
         result_flow = None
         usage = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
         seen_calls = {}  # break degenerate loops: nudge when the SAME call repeats
+        finish_rejects = 0  # consecutive rejected finishes — after a few, force-bail (don't burn steps)
         for step in range(1, max_steps + 1):
             _elide_context(messages)
             resp = client.chat.completions.create(
@@ -1029,7 +1081,13 @@ def explore(url, max_steps=40):
                 if reason:
                     print(f"\n\U0001f9e0 [explorer {step}/{max_steps}] {reason}")
                 print(f"   → {_call_summary(name, args)}")
-                if name == "finish":
+                if name == "abort":  # last-resort bail: site is inaccessible (bot-wall, etc.)
+                    cause = args.get("cause") or "site inaccessible"
+                    print(f"   ⤷ aborting: {cause}")
+                    result_flow = {"blocked": cause}
+                    done = True
+                    out = {"ok": True, "aborted": True}
+                elif name == "finish":
                     lp = len(snapshots.get("listing", []))
                     dp = len(snapshots.get("job_detail", []))
                     th, ps = args.get("total_hint") or 0, args.get("page_size") or 0
@@ -1040,6 +1098,7 @@ def explore(url, max_steps=40):
                                "(page 1->2->3) to infer the pagination rule; a single "
                                "transition can be misread. (If advancing yields no NEW items, "
                                "it's the last page — then finishing is fine.)"}
+                        finish_rejects += 1
                         print(f"   ⤷ {out['error']}")
                     elif dp < 1:  # title + description are required; description lives on detail
                         out = {"ok": False, "error": "you have NOT opened a job detail page. "
@@ -1049,16 +1108,35 @@ def explore(url, max_steps=40):
                                "save_page('job_detail'), then confirm the description is there. "
                                "Do NOT conclude 'the listing is sufficient' unless the listing "
                                "response ITSELF already contains the full description text."}
+                        finish_rejects += 1
                         print(f"   ⤷ {out['error']}")
                     else:
                         result_flow = args
                         done = True
                         out = {"ok": True}
+                    # repeated rejected finishes WITHOUT intervening progress = the model is stuck
+                    # looping (often a bot-wall it can't get past). Nudge toward abort, then force-bail
+                    # so we never burn the whole step budget on the same dead end. (finish_rejects is
+                    # reset to 0 whenever a save_page snapshot lands below — real progress clears it.)
+                    if not done and finish_rejects >= 2:
+                        out["error"] += ("\n\n[You have tried to finish repeatedly and cannot meet "
+                            "the requirements. If the site is a bot-challenge wall or otherwise "
+                            "inaccessible, call abort(cause=...) NOW. Otherwise take the CONCRETE "
+                            "missing step (open a real job detail page) before finishing again.]")
+                    if not done and finish_rejects >= 3:
+                        print("   ⤷ giving up: repeated finish attempts made no progress — bailing")
+                        result_flow = {"blocked": "exploration could not complete: repeated finish "
+                                       "attempts failed with no new pages (site likely inaccessible "
+                                       "/ bot-walled)"}
+                        done = True
+                        out = {"ok": False, "aborted": True}
                 else:
                     try:
                         out = handlers[name](**args)
                     except Exception as e:
                         out = {"error": f"{type(e).__name__}: {e}"}
+                    if name == "save_page" and out.get("saved"):
+                        finish_rejects = 0  # a new snapshot is real progress — clear the bail counter
                     print(f"   ⤷ {_result_summary(name, out)}")
                 if name == "observe":
                     content = OBSERVE_TAG + json.dumps(out, default=str)[:20000]
@@ -1112,6 +1190,7 @@ def explore(url, max_steps=40):
     return {
         "seed_url": url,
         "final_url": final_url,
+        "blocked": flow.get("blocked"),  # set when the explorer aborted (bot-wall / inaccessible)
         "plan": flow.get("plan") or {"note": "max_steps reached without finish"},
         "listing": {
             "data_source": listing_ds,
