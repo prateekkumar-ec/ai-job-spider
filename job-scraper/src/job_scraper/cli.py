@@ -55,6 +55,13 @@ def _onboard(url, dumb=False):
     discover = recon if dumb else explore
     print(f"[{discover.__name__}] {url}")
     rc = discover(url)
+    if rc.get("blocked"):  # explorer bailed (bot-wall / inaccessible) — no point generating
+        store.save_explorer_input(url, rc)
+        tk = (rc.get("usage") or {}).get("total", 0)
+        print(f"[discover] BLOCKED — {rc['blocked']}; skipping generate (explore tokens={tk})")
+        print(f"[store] explorer_input saved; re-explore later with `job-scraper onboard {url}`")
+        return {"site": site, "ok": False, "rows": 0, "pages": None,
+                "total_tokens": tk, "blocked": rc["blocked"]}
     pages = len((rc.get("listing") or {}).get("pages", []))
     print(f"[discover] {pages} listing page(s) captured; "
           f"plan={'yes' if rc.get('plan') else 'n/a'}")
@@ -142,6 +149,10 @@ def cmd_regen(args):
         print("no stored explorer_input for", args.seed)
         sys.exit(1)
     rc = art["explorer_input"]
+    if rc.get("blocked"):  # stored explore was a bot-wall bail — regen can't help, re-explore needed
+        print(f"[regen] stored explore is BLOCKED ({rc['blocked']}) — nothing to generate from. "
+              f"Re-run `job-scraper onboard {art.get('seed_url')}` to explore again.")
+        sys.exit(1)
     print(f"[regen] reusing stored explorer_input for {art.get('seed_url')}, running generate")
     gen = generate(rc)
     ok = bool(gen.get("ok") and gen.get("code"))
