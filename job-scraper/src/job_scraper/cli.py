@@ -188,7 +188,7 @@ def cmd_run(args):
 
 def cmd_exec(args):
     from job_scraper.execute.executor import loop
-    loop(interval=args.interval, heal_broken=args.heal)
+    loop(interval=args.interval, heal_broken=args.heal, workers=args.workers)
 
 
 def main():
@@ -211,6 +211,9 @@ def main():
     ru.add_argument("seed", help="seed url (the unique key) or a hostname (newest for that host)")
     ru.set_defaults(fn=cmd_run)
     e = sub.add_parser("exec"); e.add_argument("--interval", type=int, default=900)
+    e.add_argument("--workers", type=int, default=None,
+                   help="concurrent scrapers per cycle (default EXEC_WORKERS or 4). Each spawns a "
+                        "2-CPU container, so ~2*workers cores of load; use 1 for sequential.")
     e.add_argument("--heal", action="store_true",
                    help="also re-generate broken artifacts (uses AI); OFF by default")
     e.set_defaults(fn=cmd_exec)
