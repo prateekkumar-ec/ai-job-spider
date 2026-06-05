@@ -41,8 +41,9 @@ something real (fix the failing line, add the HTML fallback, build the full loop
    Keep the show() probes until it is solid; if anything is empty/wrong, go back to step 2.
 4. FINALIZE. run_candidate runs only your first few pages and reports pagination_ok (does the
    loop reach genuinely NEW records) — still write the FULL loop; production fetches every page.
-   When records map correctly and pagination_ok is true, remove the show() probes and call
-   finalize. Never finalize code whose pagination does not advance.
+   When records map correctly and pagination_ok is true, remove the show() probes, HARDEN the
+   loop per the RESILIENCE section (guard each record and each page so one bad row/page can't
+   sink the whole run), and call finalize. Never finalize code whose pagination does not advance.
 
 ========== REFERENCE ==========
 
@@ -181,6 +182,26 @@ the site lacks it — never drop data. Include "source_url": the EXACT url/endpo
 data came from (often different from web_url — e.g. data from ".../api/v2/job/5830820" while
 web_url is the public ".../job/machine-operator/5830820"); if the record came wholly from the
 listing response, use that listing request url (with its page params).
+
+RESILIENCE (harden the FINAL version) — production runs forever and unattended, so one bad row
+or one bad page must NEVER sink the whole scrape. Real listings carry the occasional non-job row
+(a header, a spacer, an ad, a "no results" row), and any single page can fail transiently (a
+5xx, a truncated body). Once the probe is solid and you build the full loop, make these SKIP,
+not crash:
+- PER RECORD: wrap each item's field extraction in try/except and `continue` past one that
+  throws. Never index blindly — `cssselect("td a")[0]` on a row that isn't a job raises
+  IndexError and aborts the ENTIRE run, discarding the hundreds of good records you already
+  yielded. Pull the title/link defensively and skip the item if it is absent.
+- PER PAGE: wrap each page's fetch+parse in try/except; if one page throws, skip to the next (or
+  stop cleanly). The host saves every batch the moment you yield it, so a late failure costs only
+  that one page — not the records before it.
+- Guard NARROWLY — never one blanket try/except around the whole scrape. A catch-all hides a
+  wrong selector: if EVERY row throws you silently yield 0 and it looks like an empty site. These
+  guards are for the OCCASIONAL bad row/page; if everything fails, that is a real bug to FIX, not
+  to swallow. Add the guards only when you finalize — during DEBUG let exceptions surface so you
+  SEE where it breaks.
+- Yield only records whose required fields (title + description) are present; skip an item
+  missing them rather than emit a half-record.
 
 DEBUG — utility.show(label, value) prints a compact, type-aware view (a string's length+head, a
 list's COUNT+first item, a dict's keys); the run returns these to you as `logs`. Probe in order:

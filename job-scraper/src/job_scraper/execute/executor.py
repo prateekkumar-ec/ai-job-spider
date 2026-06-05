@@ -35,15 +35,22 @@ def run_once(art):
 
     res = run_scraper(art["code"], art["allow_hosts"], on_page=on_page,
                       idle_timeout=IDLE_TIMEOUT, hard_cap=HARD_CAP)
-    if res["ok"] and prog["good"] > 0:
-        incomplete = not res.get("complete", True)
+    if prog["good"] > 0:
+        # We got real records. A CLEAN finish is a normal success; a MID-STREAM crash (res not ok)
+        # still saved every batch already yielded, so it is a PARTIAL success — keep the data and
+        # leave the scraper active rather than let one bad row/page count toward 'broken'. (A robust
+        # scraper shouldn't crash here at all — see the generator's RESILIENCE rules — but production
+        # must never retire a scraper that is reliably delivering jobs.) `partial` flags it for review.
+        incomplete = (not res["ok"]) or (not res.get("complete", True))
         pct, partial = store.record_success(seed_url, prog["good"], expected, THRESHOLD,
                                             force_partial=incomplete)
         return {"site": site, "ok": True, "pages": res["pages"], "rows": prog["rows"],
                 "good": prog["good"], "dropped": prog["dropped"], "saved": saved["n"],
                 "expected": expected, "pct": round(pct, 3) if pct is not None else None,
-                "killed": res["killed"], "partial": partial}
-    # run errored OR produced zero valid records → treat as failure (heals after the threshold)
+                "killed": res["killed"], "partial": partial,
+                "errored_after": res["error"] if not res["ok"] else None}
+    # ZERO valid records (errored before any good row, or ran clean but nothing valid) → failure;
+    # heals after the threshold.
     broke = store.mark_failure(seed_url)
     reason = res["error"] if not res["ok"] else \
         f"0 valid records ({prog['dropped']} dropped — missing title/description)"
