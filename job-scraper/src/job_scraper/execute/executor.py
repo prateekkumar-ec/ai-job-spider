@@ -67,11 +67,29 @@ def heal(art):
     return False
 
 
+def _ts():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def loop(interval=900, heal_broken=False):  # healing uses AI — opt in explicitly
+    print(f"[exec] loop started | interval={interval}s | heal_broken={heal_broken}", flush=True)
+    cycle = 0
     while True:
-        for art in store.active_artifacts():
-            print(run_once(art))
+        cycle += 1
+        arts = store.active_artifacts()
+        print(f"\n[exec] {_ts()} | cycle {cycle} | {len(arts)} active artifact(s) to run", flush=True)
+        if not arts:
+            print("[exec] no active artifacts — nothing to scrape. Onboard a site "
+                  "(`job-scraper onboard <url>`) so it has status='active'.", flush=True)
+        for i, art in enumerate(arts, 1):
+            site = art.get("site") or site_of(art.get("seed_url", ""))
+            print(f"[exec] ({i}/{len(arts)}) running {site} | {art.get('seed_url')}", flush=True)
+            print(run_once(art), flush=True)
         if heal_broken:
-            for art in store.broken_artifacts():
-                print({"heal": art.get("seed_url"), "ok": heal(art)})
+            broken = store.broken_artifacts()
+            print(f"[exec] {len(broken)} broken artifact(s) to heal", flush=True)
+            for art in broken:
+                print({"heal": art.get("seed_url"), "ok": heal(art)}, flush=True)
+        print(f"[exec] {_ts()} | cycle {cycle} done — sleeping {interval}s until next cycle",
+              flush=True)
         time.sleep(interval)
