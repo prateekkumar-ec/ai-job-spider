@@ -19,7 +19,7 @@ def db():
             "[store] connected to MongoDB | URI:",
             os.environ.get("MONGO_URI", "mongodb://localhost:27017"),
         )
-    return _client[os.environ.get("MONGO_DB", "overkill")]
+    return _client[os.environ.get("MONGO_DB", "job_scraper")]
 
 
 def _site_of(seed_url):
