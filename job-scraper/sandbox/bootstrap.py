@@ -8,7 +8,8 @@ PAGE = "__JOB_PAGE__"
 ERROR = "__JOB_ERROR__"
 END = "__JOB_END__"
 
-SRC = sys.stdin.read()
+SRC = sys.stdin.read().replace("\x00", "")  # a stray null byte (model artifact) makes compile()
+#   raise "source code string cannot contain null bytes"; it's never valid Python, so just drop it.
 # We exec() the code from a string named "scraper", so a traceback would show the line NUMBER but
 # not the line itself (it's not on disk). Register it in linecache so traceback.format_exc() prints
 # the actual failing source line — the model debugs the exact expression, not a bare line number.
@@ -47,6 +48,11 @@ try:
     result = ns["scrape"]()
     if isinstance(result, (list, dict)):
         result = [result]
+    if result is None:  # a plain function that builds records but forgot to yield/return them
+        raise RuntimeError(
+            "scrape() returned None — it must `yield` each page's records as a list (making it a "
+            "generator), or `return` a list of records. You built/show()'d records but never "
+            "yielded or returned them.")
     pages = 0
     for batch in result:
         if isinstance(batch, dict):
