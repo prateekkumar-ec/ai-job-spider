@@ -1,6 +1,7 @@
 import os
 import time
 from urllib.parse import urlparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
 from job_scraper import store
@@ -78,24 +79,52 @@ def _ts():
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def loop(interval=900, heal_broken=False):  # healing uses AI — opt in explicitly
-    print(f"[exec] loop started | interval={interval}s | heal_broken={heal_broken}", flush=True)
+def _safe_run_once(art):
+    # run_once already turns scraper failures into result dicts; this guards the THREAD against an
+    # unexpected store/normalize error so one bad artifact can't take down the whole pool.
+    try:
+        return run_once(art)
+    except Exception as e:
+        return {"site": art.get("site") or site_of(art.get("seed_url", "")),
+                "ok": False, "error": f"run_once crashed: {type(e).__name__}: {e}"}
+
+
+def loop(interval=900, heal_broken=False, workers=None):  # healing uses AI — opt in explicitly
+    # Each run_once spawns a Docker container pinned to cpus="2", so concurrency is bounded by
+    # `workers` (≈ 2*workers CPU-cores of Docker load) — NOT the artifact count. run_scraper is
+    # subprocess/IO-bound (the GIL is released while it waits), so threads give real parallelism.
+    workers = workers if workers is not None else int(os.environ.get("EXEC_WORKERS", "5"))
+    store._artifacts()  # warm the shared Mongo client + index ONCE, before any thread (no init race)
+    print(f"[exec] loop started | interval={interval}s | workers={workers} | "
+          f"heal_broken={heal_broken}", flush=True)
     cycle = 0
     while True:
         cycle += 1
         arts = store.active_artifacts()
-        print(f"\n[exec] {_ts()} | cycle {cycle} | {len(arts)} active artifact(s) to run", flush=True)
+        n = len(arts)
+        print(f"\n[exec] {_ts()} | cycle {cycle} | {n} active artifact(s) | {workers} workers",
+              flush=True)
         if not arts:
             print("[exec] no active artifacts — nothing to scrape. Onboard a site "
                   "(`job-scraper onboard <url>`) so it has status='active'.", flush=True)
-        for i, art in enumerate(arts, 1):
-            site = art.get("site") or site_of(art.get("seed_url", ""))
-            print(f"[exec] ({i}/{len(arts)}) running {site} | {art.get('seed_url')}", flush=True)
-            print(run_once(art), flush=True)
+        elif workers <= 1:  # sequential
+            for i, art in enumerate(arts, 1):
+                site = art.get("site") or site_of(art.get("seed_url", ""))
+                print(f"[exec] ({i}/{n}) running {site} | {art.get('seed_url')}", flush=True)
+                print(_safe_run_once(art), flush=True)
+        else:               # bounded thread pool — run_scraper waits on its container, GIL released
+            done = 0
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = {pool.submit(_safe_run_once, art): art for art in arts}
+                for fut in as_completed(futs):
+                    done += 1
+                    art = futs[fut]
+                    site = art.get("site") or site_of(art.get("seed_url", ""))
+                    print(f"[exec] ({done}/{n}) done {site} | {fut.result()}", flush=True)
         if heal_broken:
             broken = store.broken_artifacts()
             print(f"[exec] {len(broken)} broken artifact(s) to heal", flush=True)
-            for art in broken:
+            for art in broken:  # healing calls the AI generator — keep it serial (heavy, low volume)
                 print({"heal": art.get("seed_url"), "ok": heal(art)}, flush=True)
         print(f"[exec] {_ts()} | cycle {cycle} done — sleeping {interval}s until next cycle",
               flush=True)
