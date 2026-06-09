@@ -11,7 +11,7 @@ so restarting the loop (or the server) loses nothing.
 """
 import time
 
-from job_scraper import store
+from job_scraper import store, config
 from job_scraper.cli import _onboard  # explore -> generate -> save_artifact (needs Playwright+Docker)
 
 
@@ -36,7 +36,8 @@ def _process(job):
         print(f"[onboard] {_ts()} | {cpc_id} -> CRASH {type(e).__name__}: {e}", flush=True)
 
 
-def loop(interval=30):
+def loop(interval=None):
+    interval = interval if interval is not None else config.ONBOARD_INTERVAL
     store._artifacts()  # warm the shared Mongo client + index once before looping
     requeued = store.requeue_stale_running()
     if requeued:

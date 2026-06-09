@@ -55,9 +55,13 @@ PROXIES_FILE = _str("PROXIES_FILE", "proxies.txt")
 
 # --- Executor (daily scrape loop) ---
 EXEC_WORKERS = _int("EXEC_WORKERS", 5)             # concurrent scrapers per cycle; --workers overrides
+EXEC_INTERVAL = _int("EXEC_INTERVAL", 3600)        # seconds between due-checks (each cpc runs ≤1/day)
 SUCCESS_THRESHOLD = _float("SUCCESS_THRESHOLD", 0.8)
 IDLE_TIMEOUT = _int("IDLE_TIMEOUT", 300)
 HARD_CAP = _int("HARD_CAP", 1800)
+
+# --- Onboard worker (queue drainer) ---
+ONBOARD_INTERVAL = _int("ONBOARD_INTERVAL", 30)    # seconds to wait when the queue is empty
 
 # --- Explorer / recon (AI generation: browser + logging) ---
 HEADLESS = _bool("HEADLESS", True)
