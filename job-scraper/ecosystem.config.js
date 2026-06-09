@@ -44,7 +44,7 @@ module.exports = {
       ...logs("scraper-api"),
       name: "JobScraper_Server",
       script: BIN,
-      args: "serve --host 0.0.0.0 --port 8000",
+      args: "serve --host 127.0.0.1 --port 8000",
     },
     {
       // Onboarding queue drainer — claims one queued site at a time, runs explore+generate+verify.
