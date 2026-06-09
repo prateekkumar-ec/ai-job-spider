@@ -1,0 +1,136 @@
+"""HTTP API that lets an external platform onboard sites for scraping.
+
+Two endpoints for now (the actual onboarding is done by a separate worker loop — see
+`job-scraper onboard-worker`):
+  POST /onboard            -> QUEUE a site in Mongo and return INSTANTLY (no work happens here)
+  GET  /jobs               -> the cpc's onboarding STATE + its scraped jobs (page-paginated,
+                              +run stats on page 0). This is the single endpoint the consumer polls.
+
+This server does NO heavy work: it just writes a `queued` row. The onboarding loop (a separate
+long-running process) claims queued rows one at a time, runs explore+generate+verify, and writes
+the result back. Because all state lives in Mongo, restarting either the server OR the loop is
+harmless — the loop simply resumes picking up whatever is still queued. (So this box does NOT
+need Playwright/Docker; only the worker box does.)
+"""
+from urllib.parse import urlparse
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+load_dotenv()  # load .env here too — uvicorn --workers>1 imports this module in fresh subprocesses
+#                that never go through cli.py (where load_dotenv otherwise runs)
+
+from job_scraper import store
+
+app = FastAPI(title="job-scraper", summary="Onboard sites for autonomous job scraping")
+
+
+class OnboardRequest(BaseModel):
+    cpc_id: str       # the platform's unique id for this career-page config — our primary key
+    url: str          # the URL to scrape (stored internally as seed_url)
+
+
+def _valid_url(url):
+    p = urlparse(url)
+    return p.scheme in ("http", "https") and bool(p.netloc)
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.post("/onboard")
+def onboard(req: OnboardRequest):
+    """Queue a site for onboarding and return immediately. The worker loop does the actual work."""
+    cpc_id = req.cpc_id.strip()
+    url = req.url.strip()
+    if not cpc_id:
+        raise HTTPException(status_code=400, detail="cpc_id is required")
+    if not _valid_url(url):
+        raise HTTPException(status_code=400, detail="url must be a valid http(s) URL")
+    status, queued = store.queue_onboard(cpc_id, url)  # stored as seed_url internally
+    if not queued:
+        return {"cpc_id": cpc_id, "url": url, "queued": False, "status": status,
+                "detail": "an onboarding for this cpc_id is already in flight"}
+    return {"cpc_id": cpc_id, "url": url, "queued": True, "status": "queued"}
+
+
+MAX_LIMIT = 200
+
+
+def _status_block(ob, art):
+    """The onboarding PHASE for a cpc + the fields that matter for it — pure logic, no DB/jobs, so
+    the endpoint stays readable. Phase is the onboard request's status (queued|running|success|
+    failed); falls back to the artifact for manual/CLI onboards that never went through the queue.
+
+      queued   -> + queued_at
+      running  -> + queued_at, started_at
+      failed   -> + finished_at, error
+      success  -> + finished_at   (the endpoint then attaches sample/stats/jobs)
+    """
+    status = (ob or {}).get("status") or {
+        "active": "success", "failed": "failed", "explored": "running",
+    }.get((art or {}).get("status"), "running")
+    finished_at = (ob or {}).get("finished_at") or (art or {}).get("updated_at")
+
+    if status == "queued":
+        return {"status": "queued", "message": "Onboarding is queued, waiting for a worker.",
+                "queued_at": (ob or {}).get("queued_at")}
+    if status == "running":
+        return {"status": "running", "message": "Onboarding is in progress.",
+                "queued_at": (ob or {}).get("queued_at"), "started_at": (ob or {}).get("started_at")}
+    if status == "failed":
+        return {"status": "failed", "message": "Onboarding failed — re-onboard this cpc.",
+                "finished_at": finished_at,
+                "error": (art or {}).get("error") or (ob or {}).get("error")}
+    return {"status": "success", "finished_at": finished_at}  # endpoint adds sample/stats/jobs
+
+
+@app.get("/jobs")
+def jobs(cpc_id: str, url: str, limit: int = 50, page: int = 0):
+    """The ONE endpoint the consumer polls — reports onboarding `status` AND serves jobs. Identified
+    by BOTH `cpc_id` and `url` (the pair used to onboard). 404 only when the cpc is completely
+    unknown. queued/running/failed return just the status block; on `success` the response also
+    carries the verify `job_sample`, run `stats`, and the jobs as pages (page 0, 1, 2, …; page 0
+    only for sample/stats). When success but 0 jobs, the executor simply hasn't scraped this cpc yet.
+    """
+    cpc_id, url = cpc_id.strip(), url.strip()
+    art = store.get_artifact(cpc_id, url)   # matched by cpc_id AND url (the onboarding outcome)
+    ob = store.onboard_status(cpc_id, url)  # the onboard-request lifecycle (queue)
+    if not art and not ob:
+        raise HTTPException(status_code=404,
+                            detail=f"no onboarding found for cpc_id '{cpc_id}' with url '{url}'")
+
+    resp = {"cpc_id": cpc_id, "url": (art or ob or {}).get("seed_url") or url,
+            "site": (art or {}).get("site"), **_status_block(ob, art)}
+    if resp["status"] != "success":
+        return resp                          # queued | running | failed → just the status block
+
+    # SUCCESS → attach the verify sample, run stats, and a page of jobs.
+    limit = max(1, min(limit, MAX_LIMIT))    # clamp so a client can't ask for everything at once
+    page = max(0, page)                      # 0-indexed page number
+    total = store.jobs_count(cpc_id)
+    items = store.jobs_page(cpc_id, limit, page * limit)
+    total_pages = (total + limit - 1) // limit if total else 0
+    has_more = (page + 1) < total_pages
+    resp["message"] = (f"{total} job(s) available." if total else
+                       "Onboarding succeeded, but no jobs have been scraped yet — the executor may "
+                       "not have run this cpc yet. Check back shortly.")
+    if page == 0:                            # page 0 only
+        if total == 0:                       # no real jobs yet → show the verify sample as a preview
+            resp["job_sample"] = (art or {}).get("sample_job")
+        latest = store.latest_run(cpc_id)
+        if latest:                           # only if the executor has actually run this cpc
+            resp["stats"] = latest           # the latest run is enough
+    resp.update({
+        "total": total,                      # total jobs stored for this cpc
+        "count": len(items),                 # jobs in THIS page
+        "limit": limit,                      # page size
+        "page": page,                        # current page (0-indexed)
+        "total_pages": total_pages,
+        "has_more": has_more,                # more pages after this one (request page+1)
+        "jobs": items,
+    })
+    return resp

@@ -71,6 +71,17 @@
       "envFile": "${workspaceFolder}/job-scraper/.env",
       "console": "integratedTerminal",
       "justMyCode": true
+    },
+    {
+      "name": "onboard-worker (drain queue)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "job_scraper.cli",
+      "args": ["onboard-worker", "--interval", "5"],
+      "cwd": "${workspaceFolder}/job-scraper",
+      "envFile": "${workspaceFolder}/job-scraper/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true
     }
   ]
 }
