@@ -14,13 +14,11 @@ need Playwright/Docker; only the worker box does.)
 """
 from urllib.parse import urlparse
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-load_dotenv()  # load .env here too — uvicorn --workers>1 imports this module in fresh subprocesses
-#                that never go through cli.py (where load_dotenv otherwise runs)
-
+from job_scraper import config  # noqa: F401  -- importing config loads .env once (uvicorn --workers>1
+#                                  imports this module in fresh subprocesses that skip cli.py)
 from job_scraper import store
 
 app = FastAPI(title="job-scraper", summary="Onboard sites for autonomous job scraping")

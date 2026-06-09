@@ -1,14 +1,13 @@
-import os
 import time
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
-from job_scraper import store
+from job_scraper import store, config
 
-THRESHOLD = float(os.environ.get("SUCCESS_THRESHOLD", "0.8"))
-IDLE_TIMEOUT = int(os.environ.get("IDLE_TIMEOUT", "300"))
-HARD_CAP = int(os.environ.get("HARD_CAP", "1800"))
+THRESHOLD = config.SUCCESS_THRESHOLD
+IDLE_TIMEOUT = config.IDLE_TIMEOUT
+HARD_CAP = config.HARD_CAP
 
 
 def site_of(url):
@@ -86,7 +85,7 @@ def loop(interval=3600, workers=None):
     # Each run_once spawns a Docker container pinned to cpus="2", so concurrency is bounded by
     # `workers` (≈ 2*workers CPU-cores of Docker load). run_scraper is subprocess/IO-bound (the GIL
     # is released while it waits), so threads give real parallelism.
-    workers = workers if workers is not None else int(os.environ.get("EXEC_WORKERS", "5"))
+    workers = workers if workers is not None else config.EXEC_WORKERS
     store._artifacts()  # warm the shared Mongo client + index ONCE, before any thread (no init race)
     aborted = store.abort_stale_runs()  # a run left 'running' by a crashed executor → 'aborted'…
     if aborted:                         # …so its cpc is due again and gets re-picked today
