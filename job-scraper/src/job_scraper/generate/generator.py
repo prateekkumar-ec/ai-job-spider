@@ -1,12 +1,12 @@
-import os
 import re
 import json
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
 from openai import OpenAI
+from job_scraper import config
 from job_scraper.runner import run_scraper
 
-MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
+MODEL = config.OPENAI_MODEL
 
 CANONICAL = [
     "job_title", "job_id", "company_name_from_site", "location", "country",
@@ -378,7 +378,7 @@ def _bound_context(messages, keep_tail=4):
 
 
 def generate(rc, max_iters=20):
-    client = OpenAI()
+    client = OpenAI(api_key=config.OPENAI_API_KEY)
     allow = _allow_hosts(rc)
     listing = rc.get("listing") or {}
     detail = rc.get("detail") or {}

@@ -11,6 +11,17 @@
 // (venv activated):  `which job-scraper`  — e.g. /home/ubuntu/.../bin/job-scraper
 const BIN = process.env.JOB_SCRAPER_BIN || "job-scraper";
 
+// Where PM2 writes stdout/stderr. By default PM2 dumps logs under ~/.pm2/logs, which sits on the
+// ROOT disk and can fill it up. Point this at the big data disk instead. Override with
+// JOB_SCRAPER_LOG_DIR; the dir must already exist (PM2 won't mkdir):  mkdir -p /mnt/disk/pm2/logs/job_scraper
+const path = require("path");
+const LOG_DIR = process.env.JOB_SCRAPER_LOG_DIR || "/mnt/disk/pm2/logs/job_scraper";
+const logs = (name) => ({
+  out_file: path.join(LOG_DIR, `${name}.out.log`),
+  error_file: path.join(LOG_DIR, `${name}.err.log`),
+  pid_file: path.join(LOG_DIR, `${name}.pid`),
+});
+
 // `.env` is loaded by the app itself (python-dotenv) as long as cwd is the project dir — which it
 // is (__dirname). So MONGO_URI / OPENAI_API_KEY / EXEC_WORKERS etc. come from .env, not from here.
 const common = {
@@ -30,7 +41,8 @@ module.exports = {
     {
       // Stateless HTTP API — only queues sites into Mongo. Light; can scale instances if needed.
       ...common,
-      name: "scraper-api",
+      ...logs("scraper-api"),
+      name: "JobScraper_Server",
       script: BIN,
       args: "serve --host 0.0.0.0 --port 8000",
     },
@@ -38,7 +50,8 @@ module.exports = {
       // Onboarding queue drainer — claims one queued site at a time, runs explore+generate+verify.
       // Heavy: this box needs Playwright + a browser + Docker. Single instance (one at a time).
       ...common,
-      name: "scraper-onboard",
+      ...logs("scraper-onboard"),
+      name: "JobScraper_Onboard_Worker",
       script: BIN,
       args: "onboard-worker --interval 30",
     },
@@ -46,7 +59,8 @@ module.exports = {
       // Scraping loop — runs each active scraper ONCE PER DAY (checks hourly for due ones; bounded
       // by --workers / EXEC_WORKERS). Also needs Docker. Remove this app if you run exec elsewhere.
       ...common,
-      name: "scraper-exec",
+      ...logs("scraper-exec"),
+      name: "JobScraper_Exec_Worker",
       script: BIN,
       args: "exec --interval 3600",
     },

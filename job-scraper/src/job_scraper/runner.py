@@ -6,7 +6,9 @@ import uuid
 import signal
 import atexit
 
-IMAGE = os.environ.get("SANDBOX_IMAGE", "job-scraper-sandbox:latest")
+from job_scraper import config
+
+IMAGE = config.SANDBOX_IMAGE
 PAGE = "__JOB_PAGE__"
 ERROR = "__JOB_ERROR__"
 END = "__JOB_END__"
@@ -48,11 +50,11 @@ except (ValueError, OSError):  # not the main thread (e.g. imported in a worker)
 def _proxy_env():
     # USE_PROXIES (from .env or the shell) toggles the rotating proxies that hide our IP. Parse it
     # as a real boolean so USE_PROXIES=0/false DISABLES (a bare non-empty string used to enable).
-    if os.environ.get("USE_PROXIES", "").strip().lower() not in ("1", "true", "yes", "on"):
+    if not config.USE_PROXIES:
         return []
-    plist = os.environ.get("PROXIES", "")
+    plist = config.PROXIES
     if not plist:
-        pf = os.environ.get("PROXIES_FILE", "proxies.txt")
+        pf = config.PROXIES_FILE
         if os.path.exists(pf):
             with open(pf) as f:
                 plist = ",".join(ln.strip() for ln in f if ln.strip())

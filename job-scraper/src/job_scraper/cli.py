@@ -4,9 +4,8 @@ import uuid
 import textwrap
 import argparse
 from urllib.parse import urlparse
-from dotenv import load_dotenv
 
-load_dotenv()
+from job_scraper import config  # noqa: F401  -- importing config loads .env once for the whole app
 
 
 def _tokens(rc, gen):

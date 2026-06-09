@@ -1,4 +1,3 @@
-import os
 import re
 import json
 import time
@@ -7,12 +6,13 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
 from openai import OpenAI
 from playwright.sync_api import sync_playwright
+from job_scraper import config
 from job_scraper.generate.recon import (KEEP_CT, _junk, _find_array, useful_cookies,
                       _is_jsonp_api, _unwrap_jsonp)
 
-MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o")
-LOG_NET = os.environ.get("LOG_NET", "1") != "0"
-DUMP = os.environ.get("DUMP", "1") != "0"  # echo the FULL content fed to the llm per tool call
+MODEL = config.OPENAI_MODEL
+LOG_NET = config.LOG_NET
+DUMP = config.DUMP  # echo the FULL content fed to the llm per tool call
 OBSERVE_TAG = "__OBSERVE__"  # marks observe snapshots so stale ones can be elided (latest-only)
 PAGE_TAG = "__PAGE__"        # marks goto's lean-HTML payload, same latest-only elision
 
@@ -1033,9 +1033,9 @@ def _elide_context(messages):
 
 
 def explore(url, max_steps=40):
-    headless = os.environ.get("HEADLESS", "1") != "0"
-    slow_mo = int(os.environ.get("SLOWMO", "0"))
-    client = OpenAI()
+    headless = config.HEADLESS
+    slow_mo = config.SLOWMO
+    client = OpenAI(api_key=config.OPENAI_API_KEY)
     captured, nav, snapshots = [], [], {}
     seq = {"n": 0}      # monotonic request-START counter
     req_seq = {}        # request -> seq it was DISPATCHED at; also the live IN-FLIGHT set (a request

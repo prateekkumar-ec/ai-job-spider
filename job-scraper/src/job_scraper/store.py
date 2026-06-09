@@ -1,7 +1,8 @@
-import os
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from pymongo import MongoClient, UpdateOne, ReturnDocument
+
+from job_scraper import config
 
 _client = None
 
@@ -13,13 +14,10 @@ def _now():
 def db():
     global _client
     if _client is None:
-        _client = MongoClient(os.environ.get("MONGO_URI", "mongodb://localhost:27017"))
+        _client = MongoClient(config.MONGO_URI)
         _client.server_info()  # verify connection on startup
-        print(
-            "[store] connected to MongoDB | URI:",
-            os.environ.get("MONGO_URI", "mongodb://localhost:27017"),
-        )
-    return _client[os.environ.get("MONGO_DB", "job_scraper")]
+        print("[store] connected to MongoDB | URI:", config.MONGO_URI)
+    return _client[config.MONGO_DB]
 
 
 def _site_of(seed_url):
@@ -137,7 +135,7 @@ def save_artifact(
                 "page_size": listing.get("page_size"),
                 "sample_job": sample,
                 "tokens": tokens,
-                "model": model or os.environ.get("OPENAI_MODEL", "gpt-4o"),
+                "model": model or config.OPENAI_MODEL,
                 "status": status,                 # onboarding outcome: explored | active | failed
                 "error": error,
                 "updated_at": _now(),
