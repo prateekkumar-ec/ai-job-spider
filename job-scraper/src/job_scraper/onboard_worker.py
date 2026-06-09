@@ -28,11 +28,11 @@ def _process(job):
         art = store.find_artifact(cpc_id) or {}
         error = None if ok else (res.get("blocked") or art.get("error")
                                  or "onboarding produced no working scraper")
-        store.mark_onboard_done(cpc_id, ok, error=error)
+        store.mark_onboard_done(cpc_id, seed, ok, error=error)
         print(f"[onboard] {_ts()} | {cpc_id} -> {'OK' if ok else 'FAILED'}"
               f"{'' if ok else ' (' + str(error)[:120] + ')'}", flush=True)
     except Exception as e:  # a crash here must still close out the job, not wedge the queue
-        store.mark_onboard_done(cpc_id, False, error=f"{type(e).__name__}: {e}")
+        store.mark_onboard_done(cpc_id, seed, False, error=f"{type(e).__name__}: {e}")
         print(f"[onboard] {_ts()} | {cpc_id} -> CRASH {type(e).__name__}: {e}", flush=True)
 
 

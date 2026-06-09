@@ -50,8 +50,10 @@ def onboard(req: OnboardRequest):
         raise HTTPException(status_code=400, detail="url must be a valid http(s) URL")
     status, queued = store.queue_onboard(cpc_id, url)  # stored as seed_url internally
     if not queued:
+        # This (cpc_id, url) pair was already onboarded — we never onboard the same pair twice.
+        # Report its current status; poll /jobs for details.
         return {"cpc_id": cpc_id, "url": url, "queued": False, "status": status,
-                "detail": "an onboarding for this cpc_id is already in flight"}
+                "detail": "this cpc_id + url has already been onboarded; poll /jobs for its status"}
     return {"cpc_id": cpc_id, "url": url, "queued": True, "status": "queued"}
 
 

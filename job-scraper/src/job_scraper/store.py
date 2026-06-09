@@ -181,22 +181,32 @@ def due_artifacts():
 # (queued -> running -> success|failed) so the API can answer "is it onboarded yet?" without blocking.
 # Kept separate from `artifacts` so it never interferes with the exec loop's active-artifact query;
 # the actual scraper code/status still lives on the artifact.
+_onboard_indexed = False
+
+
 def _onboard_jobs():
-    return db().onboard_cpc
+    # Identity here is the (cpc_id, seed_url) PAIR: one cpc_id may be onboarded with several urls,
+    # and each pair is onboarded exactly once. The unique compound index enforces that and makes the
+    # queue_onboard upsert race-safe (two simultaneous /onboard for the same pair can't both insert).
+    global _onboard_indexed
+    coll = db().onboard_cpc
+    if not _onboard_indexed:
+        coll.create_index([("cpc_id", 1), ("seed_url", 1)], unique=True)
+        _onboard_indexed = True
+    return coll
 
 
 def queue_onboard(cpc_id, seed_url):
-    # Mark a cpc_id as queued, UNLESS one is already in flight (queued/running) — so a repeated
-    # request can't kick off duplicate heavy onboarding. Returns (status, newly_queued).
-    existing = _onboard_jobs().find_one({"cpc_id": cpc_id})
-    if existing and existing.get("status") in ("queued", "running"):
+    # A (cpc_id, url) PAIR is onboarded EXACTLY ONCE, ever. If this exact pair already has a record —
+    # queued, running, success, OR failed — we never onboard it again; we just report its existing
+    # status. (The same cpc_id with a DIFFERENT url is a separate onboarding and IS allowed.)
+    # Returns (status, newly_queued).
+    existing = _onboard_jobs().find_one({"cpc_id": cpc_id, "seed_url": seed_url})
+    if existing:
         return existing["status"], False
-    _onboard_jobs().update_one(
-        {"cpc_id": cpc_id},
-        {"$set": {"cpc_id": cpc_id, "seed_url": seed_url, "status": "queued", "queued_at": _now(),
-                  "started_at": None, "finished_at": None, "error": None}},
-        upsert=True,
-    )
+    _onboard_jobs().insert_one(
+        {"cpc_id": cpc_id, "seed_url": seed_url, "status": "queued", "queued_at": _now(),
+         "started_at": None, "finished_at": None, "error": None})
     return "queued", True
 
 
@@ -221,11 +231,12 @@ def requeue_stale_running():
     return res.modified_count
 
 
-def mark_onboard_done(cpc_id, ok, error=None):
+def mark_onboard_done(cpc_id, seed_url, ok, error=None):
     # `ok` only decides the terminal status — it is NOT stored (status is the source of truth, and
-    # the verify sample already lives on the artifact as sample_job).
+    # the verify sample already lives on the artifact as sample_job). Targets the (cpc_id, url) pair
+    # so the right record is closed out when a cpc_id has several urls in flight.
     _onboard_jobs().update_one(
-        {"cpc_id": cpc_id},
+        {"cpc_id": cpc_id, "seed_url": seed_url},
         {"$set": {"status": "success" if ok else "failed", "error": error, "finished_at": _now()}},
     )
 
