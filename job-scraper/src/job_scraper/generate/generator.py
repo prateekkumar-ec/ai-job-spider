@@ -14,7 +14,7 @@ CANONICAL = [
     "job_description", "job_posting_date", "job_department", "job_sub_department",
     "employment_type", "requirements", "skills_required", "qualification",
     "experience_required", "contract_type", "benefits", "remote_location",
-    "responsibilities", "web_url",
+    "responsibilities", "job_url",
 ]
 
 SYSTEM = """You write a Python web scraper for ONE website, from recon already gathered for you.
@@ -141,7 +141,7 @@ PARSE — find the jobs field yourself from .items_excerpt; do NOT assume keys:
   items_excerpt — invent nothing.
 
 DETAIL — merge listing + detail (the norm, not the exception). The listing usually gives
-web_url, id, and some metadata (title, location, posted-date); the FULL record (description,
+job_url, id, and some metadata (title, location, posted-date); the FULL record (description,
 requirements, salary…) usually lives ONLY on each job's own page. COMPARE the listing fields
 against detail.samples: if detail exposes canonical fields the listing lacks (the description
 almost always does), you MUST fetch each job's detail and merge into the same record. Skip
@@ -177,11 +177,8 @@ COOKIES — a LAST RESORT (stale hardcoded cookies rot and force regeneration):
 - Still blocked: try Web(impersonate="chrome"). NEVER hardcode recon cookie values (stale).
 
 OUTPUT (prevents data loss) — map each record to these canonical keys where the data exists:
-{fields}. Put any extra site field under a dict key "extra"; leave a canonical key out/null if
-the site lacks it — never drop data. Include "source_url": the EXACT url/endpoint THIS record's
-data came from (often different from web_url — e.g. data from ".../api/v2/job/5830820" while
-web_url is the public ".../job/machine-operator/5830820"); if the record came wholly from the
-listing response, use that listing request url (with its page params).
+{fields}. job_url is the canonical URL of the job's public posting page. Put any extra site field
+under a dict key "extra"; leave a canonical key out/null if the site lacks it — never drop data.
 
 RESILIENCE (harden the FINAL version) — production runs forever and unattended, so one bad row
 or one bad page must NEVER sink the whole scrape. Real listings carry the occasional non-job row
@@ -401,7 +398,7 @@ def generate(rc, max_iters=20):
             return True, "single-page site, ok"
         if res.get("pages", 0) < 2:
             return False, "only one page fetched — pagination did not advance"
-        real = [r.get("web_url") or r.get("job_id") for r in res["rows"]]
+        real = [r.get("job_url") or r.get("job_id") for r in res["rows"]]
         real = [x for x in real if x]  # judge by REAL ids only (ignore rows lacking a stable id)
         # Advancement is about REPEATS, not count: if later pages repeat page 1, the same id
         # appears twice and unique ids collapse toward one page's worth (a full repeat ≈ 50%
