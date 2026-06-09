@@ -53,7 +53,7 @@ module.exports = {
       ...logs("scraper-onboard"),
       name: "JobScraper_Onboard_Worker",
       script: BIN,
-      args: "onboard-worker --interval 30",
+      args: "onboard-worker",   // empty-poll interval comes from ONBOARD_INTERVAL in .env
     },
     {
       // Scraping loop — runs each active scraper ONCE PER DAY (checks hourly for due ones; bounded
@@ -62,7 +62,7 @@ module.exports = {
       ...logs("scraper-exec"),
       name: "JobScraper_Exec_Worker",
       script: BIN,
-      args: "exec --interval 3600",
+      args: "exec",   // due-check interval comes from EXEC_INTERVAL in .env
     },
   ],
 };

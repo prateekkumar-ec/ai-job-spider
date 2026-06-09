@@ -78,13 +78,14 @@ def _safe_run_once(art):
                 "ok": False, "error": f"run_once crashed: {type(e).__name__}: {e}"}
 
 
-def loop(interval=3600, workers=None):
+def loop(interval=None, workers=None):
     # Runs each active scraper ONCE PER UTC DAY: every cycle it picks only the artifacts not yet
     # run today (store.due_artifacts) and runs them; once a cpc has a finished run for today it's
     # skipped until tomorrow. `interval` is just how often we wake to check for due/new ones.
     # Each run_once spawns a Docker container pinned to cpus="2", so concurrency is bounded by
     # `workers` (≈ 2*workers CPU-cores of Docker load). run_scraper is subprocess/IO-bound (the GIL
     # is released while it waits), so threads give real parallelism.
+    interval = interval if interval is not None else config.EXEC_INTERVAL
     workers = workers if workers is not None else config.EXEC_WORKERS
     store._artifacts()  # warm the shared Mongo client + index ONCE, before any thread (no init race)
     aborted = store.abort_stale_runs()  # a run left 'running' by a crashed executor → 'aborted'…

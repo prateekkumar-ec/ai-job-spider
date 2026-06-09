@@ -283,9 +283,9 @@ def main():
     sp.set_defaults(fn=cmd_run)
 
     sp = sub.add_parser("exec", help="run each active scraper once per day, on a loop")
-    sp.add_argument("--interval", type=int, default=3600,
-                    help="seconds between due-checks (default 3600); each scraper still runs at "
-                         "most once per UTC day")
+    sp.add_argument("--interval", type=int, default=None,
+                    help="seconds between due-checks (default EXEC_INTERVAL from .env, else 3600); "
+                         "each scraper still runs at most once per UTC day")
     sp.add_argument("--workers", type=int, default=None,
                     help="concurrent scrapers per cycle (default EXEC_WORKERS or 5); each uses a "
                          "2-CPU container (~2*workers cores). 1 = sequential.")
@@ -299,8 +299,9 @@ def main():
     sp.set_defaults(fn=cmd_serve)
 
     sp = sub.add_parser("onboard-worker", help="loop that drains the onboard queue, one at a time")
-    sp.add_argument("--interval", type=int, default=30,
-                    help="seconds to wait before re-checking when the queue is empty")
+    sp.add_argument("--interval", type=int, default=None,
+                    help="seconds to wait before re-checking when the queue is empty "
+                         "(default ONBOARD_INTERVAL from .env, else 30)")
     sp.set_defaults(fn=cmd_onboard_worker)
 
     args = p.parse_args()
