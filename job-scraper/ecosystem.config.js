@@ -15,7 +15,7 @@ const BIN = process.env.JOB_SCRAPER_BIN || "job-scraper";
 // ROOT disk and can fill it up. Point this at the big data disk instead. Override with
 // JOB_SCRAPER_LOG_DIR; the dir must already exist (PM2 won't mkdir):  mkdir -p /mnt/disk/pm2/logs/job_scraper
 const path = require("path");
-const LOG_DIR = process.env.JOB_SCRAPER_LOG_DIR || "/mnt/disk/pm2/logs/job_scraper";
+const LOG_DIR = process.env.JOB_SCRAPER_LOG_DIR || "/mnt/disk/pm2/job_scraper_logs";
 const logs = (name) => ({
   out_file: path.join(LOG_DIR, `${name}.out.log`),
   error_file: path.join(LOG_DIR, `${name}.err.log`),
