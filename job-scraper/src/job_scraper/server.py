@@ -15,7 +15,7 @@ need Playwright/Docker; only the worker box does.)
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from job_scraper import config  # noqa: F401  -- importing config loads .env once (uvicorn --workers>1
 #                                  imports this module in fresh subprocesses that skip cli.py)
@@ -27,6 +27,17 @@ app = FastAPI(title="job-scraper", summary="Onboard sites for autonomous job scr
 class OnboardRequest(BaseModel):
     cpc_id: str       # the platform's unique id for this career-page config — our primary key
     url: str          # the URL to scrape (stored internally as seed_url)
+
+    @field_validator("cpc_id", mode="before")
+    @classmethod
+    def _coerce_cpc_id_to_str(cls, v):
+        # The platform sends cpc_id as its raw integer primary key, but this service treats
+        # cpc_id as a string everywhere (the str-typed unique index, .strip() below, and the
+        # /jobs lookup all assume str). Cast the integer case to str so onboarding stores the
+        # same string identity that /jobs polls with. Anything else (str/None/...) falls through
+        # to normal validation, so a missing cpc_id still fails as required rather than becoming
+        # the string "None". bool is excluded so a stray True/False is rejected, not stringified.
+        return str(v) if isinstance(v, int) and not isinstance(v, bool) else v
 
 
 def _valid_url(url):
