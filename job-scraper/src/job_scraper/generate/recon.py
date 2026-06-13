@@ -1,9 +1,10 @@
-import os
 import re
 import json
 from urllib.parse import urlparse
 from collections import Counter
 from playwright.sync_api import sync_playwright
+
+from job_scraper import config
 
 JUNK = ("google", "analytics", "doubleclick", "facebook", "segment", "sentry",
         "hotjar", "optimizely", "fonts", "gstatic", "cookielaw", "recaptcha",
@@ -135,8 +136,8 @@ def _click_more(page):
 
 
 def recon(url, wait_ms=4000, scrolls=3):
-    headless = os.environ.get("HEADLESS", "1") != "0"
-    slow_mo = int(os.environ.get("SLOWMO", "0"))
+    headless = config.HEADLESS
+    slow_mo = config.SLOWMO
     captured = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=headless, slow_mo=slow_mo)
