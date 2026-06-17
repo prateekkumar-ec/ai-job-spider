@@ -8,13 +8,13 @@ _client = None
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(timezone.utc)
 
 
 def db():
     global _client
     if _client is None:
-        _client = MongoClient(config.MONGO_URI)
+        _client = MongoClient(config.MONGO_URI, tz_aware=True)
         _client.server_info()  # verify connection on startup
         print("[store] connected to MongoDB | URI:", config.MONGO_URI)
     return _client[config.MONGO_DB]
@@ -256,14 +256,12 @@ def onboard_status(cpc_id, url=None):
 # A run left "running" by a crashed executor is marked "aborted" on the next startup
 # (abort_stale_runs), which makes that cpc due again so it is re-picked (see due_artifacts).
 def _today():
-    return _now()[:10]  # UTC date "YYYY-MM-DD" from the ISO timestamp
+    return _now().replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _elapsed(start_iso, end_iso):
-    # whole-run wall-clock seconds between two _now() ISO timestamps, or None if unparseable.
+def _elapsed(start, end):
     try:
-        return round((datetime.fromisoformat(end_iso)
-                      - datetime.fromisoformat(start_iso)).total_seconds(), 1)
+        return round((end - start).total_seconds(), 1)
     except Exception:
         return None
 
