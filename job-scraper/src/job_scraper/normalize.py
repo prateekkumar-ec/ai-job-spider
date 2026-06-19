@@ -78,6 +78,22 @@ def _clean(v):
     return v
 
 
+def _is_empty(v):
+    # "no value" for storage purposes: null, blank string, or a container that pruned to nothing
+    return v is None or v == "" or v == {} or v == []
+
+
+def _compact(v):
+    # recursively drop empty fields so stored docs stay lean — no null/{}/[] padding. a nested
+    # object that prunes to nothing (e.g. an all-null salary) is removed entirely; one that keeps
+    # any real value (e.g. location with just a name) stays.
+    if isinstance(v, dict):
+        return {k: c for k, val in v.items() if not _is_empty(c := _compact(val))}
+    if isinstance(v, list):
+        return [c for x in v if not _is_empty(c := _compact(x))]
+    return v
+
+
 def to_job(row, cpc_id):
     # sanitize the canonical values we store; raw (below) keeps the ORIGINAL untouched row so we
     # always know exactly what the scraper retrieved. cleaning runs BEFORE the required check, so a
@@ -107,7 +123,8 @@ def to_job(row, cpc_id):
         benefits=g("benefits"),
     )
     job = Job(job_ref=job_ref, cpc_id=cpc_id, job=content, raw=row)
-    return job.model_dump()
+    # pydantic validated/coerced the shape; prune null/empty so the stored doc stays lean.
+    return _compact(job.model_dump())
 
 
 def normalize(rows, cpc_id):
