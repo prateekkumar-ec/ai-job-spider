@@ -1,3 +1,4 @@
+import sys
 import time
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -8,6 +9,19 @@ from job_scraper import store, config
 THRESHOLD = config.SUCCESS_THRESHOLD
 IDLE_TIMEOUT = config.IDLE_TIMEOUT
 HARD_CAP = config.HARD_CAP
+IDLE_LOG_EVERY = 3600  # when nothing is due, emit at most one "idle" heartbeat per this many seconds
+
+
+def _sleep(interval, label):
+    # interactive terminal: live one-line countdown. under PM2 (stdout is a file, not a TTY): a plain
+    # sleep with no per-second writes, so the log file doesn't fill with countdown noise.
+    if interval <= 120 and sys.stdout.isatty():
+        for left in range(interval, 0, -1):
+            print(f"\r[exec] {label} — next check in {left:>3}s ", end="", flush=True)
+            time.sleep(1)
+        print("\r\033[K", end="", flush=True)  # clear the countdown line
+    else:
+        time.sleep(interval)
 
 
 def site_of(url):
@@ -93,16 +107,22 @@ def loop(interval=None, workers=None):
         print(f"[exec] marked {aborted} orphaned run(s) aborted (will be re-picked today)", flush=True)
     print(f"[exec] loop started | interval={interval}s | workers={workers}", flush=True)
     cycle = 0
+    last_idle_log = 0.0
     while True:
         cycle += 1
         arts = store.due_artifacts()  # active scrapers with no in-progress/finished run today
         n = len(arts)
+        if not arts:  # idle: don't log every cycle — at most one heartbeat per IDLE_LOG_EVERY
+            now = time.time()
+            if now - last_idle_log >= IDLE_LOG_EVERY:
+                print(f"[exec] {_ts()} | idle — nothing due; checking every {interval}s", flush=True)
+                last_idle_log = now
+            _sleep(interval, "idle")
+            continue
+        last_idle_log = 0.0  # work this cycle — next idle stretch heartbeats promptly
         print(f"\n[exec] {_ts()} | cycle {cycle} | {n} due artifact(s) today | {workers} workers",
               flush=True)
-        if not arts:
-            print("[exec] nothing due — all active scrapers already ran today (or none onboarded).",
-                  flush=True)
-        elif workers <= 1:  # sequential
+        if workers <= 1:  # sequential
             for i, art in enumerate(arts, 1):
                 site = art.get("site") or site_of(art.get("seed_url", ""))
                 print(f"[exec] ({i}/{n}) running {site} | {art.get('seed_url')}", flush=True)
@@ -116,6 +136,5 @@ def loop(interval=None, workers=None):
                     art = futs[fut]
                     site = art.get("site") or site_of(art.get("seed_url", ""))
                     print(f"[exec] ({done}/{n}) done {site} | {fut.result()}", flush=True)
-        print(f"[exec] {_ts()} | cycle {cycle} done — sleeping {interval}s until next check",
-              flush=True)
-        time.sleep(interval)
+        print(f"[exec] {_ts()} | cycle {cycle} done", flush=True)
+        _sleep(interval, "next check")

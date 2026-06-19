@@ -1,6 +1,6 @@
 import sys
 import json
-import uuid
+import hashlib
 import textwrap
 import argparse
 from urllib.parse import urlparse
@@ -52,7 +52,7 @@ def _onboard(url, cpc_id=None):
     from job_scraper.generate.explorer import explore
     from job_scraper.generate.generator import generate
     from job_scraper import store
-    cpc_id = cpc_id or f"manual_{uuid.uuid4()}"  # manual onboards generate their own id
+    cpc_id = cpc_id or "manual_" + hashlib.sha1(url.strip().rstrip("/").encode()).hexdigest()[:16]
     site = urlparse(url).hostname
     print(f"[onboard] cpc_id={cpc_id} | {url}")
     print(f"[explore] {url}")
@@ -254,7 +254,7 @@ def main():
     sp = sub.add_parser("onboard", help="explore + generate a scraper for one URL")
     sp.add_argument("url")
     sp.add_argument("--cpc-id", dest="cpc_id", default=None,
-                    help="external CPC id (the unique key); generated as manual_<uuid4> if omitted")
+                    help="external CPC id (the unique key); a deterministic manual_<hash-of-url> if omitted")
     sp.set_defaults(fn=cmd_onboard)
 
     sp = sub.add_parser("batch", help="onboard many URLs from a file (one per line, # comments)")

@@ -165,6 +165,10 @@ detail ONLY if the listing already carries every needed field (e.g. a rich JSON 
       detail-page selectors. (`json_ld` in detail.samples is that block already parsed FOR you as a
       preview — it is NOT a key on the live response; never write loads(response.text).get("json_ld").)
     * JSON: use response.json()/utility.loads(response.text) and read fields off it.
+- The DESCRIPTION must be the job's COMPLETE body. If the page splits it across multiple sections,
+  take the element that contains ALL of them (the whole content region), not a single section. When
+  in doubt, prefer the BROADER selection — pulling in a little extra surrounding detail is fine; a
+  partial/truncated description is NOT. Only avoid obvious page chrome (nav/header/footer/cookie).
 - Yield per the CONTRACT: ONE batch per listing page (all that page's finished records
   together, after their detail fetches) — never per record. Batches of ~20 apply only when all
   jobs arrive in a single response.
@@ -182,7 +186,10 @@ OUTPUT — emit each record using ONLY these canonical keys:
 other key — fields not in this list are NOT stored, so don't spend effort scraping them. Leave a
 canonical key out/null if the site lacks it. EXCEPTION — location is OPTIONAL but HIGH PRIORITY:
 make a real effort to extract it (check both the listing and the detail page); a record without it
-is still saved, but treat a missing location as a last resort, not the default.
+is still saved, but treat a missing location as a last resort, not the default. location is often
+shown WITHOUT a "Location/Lieu" label — as a bare city, region, or address (commonly near the
+employer name or a map/"view on map" link) — so do NOT gate it on a label keyword; take the place
+text wherever it appears.
 
 RESILIENCE (harden the FINAL version) — production runs forever and unattended, so one bad row
 or one bad page must NEVER sink the whole scrape. Real listings carry the occasional non-job row
