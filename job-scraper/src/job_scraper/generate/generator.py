@@ -6,6 +6,7 @@ from openai import OpenAI
 from job_scraper import config
 from job_scraper.usage import accumulate_token_details
 from job_scraper.runner import run_scraper
+from job_scraper.normalize import normalize
 
 MODEL = config.GENERATOR_MODEL
 
@@ -549,6 +550,20 @@ def generate(rc, max_iters=20):
                            "ALL of that page's records as ONE batch (not a few, not per-record), "
                            "and loop pagination over every page. (Only if you already yield every "
                            "item and the count is still short is it a real detail-fetch drop.)")
+                # storage gate (LOOSE): a record is only saved if it has BOTH a non-empty title and
+                # description. Individual rows legitimately miss one and get dropped — that's fine.
+                # But if EVERY row fails, nothing would ever reach the db (the scraper looks healthy
+                # at onboard, then silently saves 0 at exec). Reject only that all-drop case.
+                if good and verify.get("rows"):
+                    survive, dropped = normalize(verify["rows"], "verify", rc.get("seed_url"))
+                    if not survive:
+                        good = False
+                        why = (f"all {dropped} record(s) were dropped by the storage rules — every "
+                               "one is missing a title or description, so NOTHING would be saved. A "
+                               "record needs BOTH a non-empty title AND description. If the listing "
+                               "rows lack descriptions, FETCH each job's detail page and merge the "
+                               "description in. If the site has no descriptions ANYWHERE, it cannot "
+                               "be onboarded.")
                 last = (args["code"], verify)
                 print(f"   ⤷ finalize verify: ok={verify['ok']} pages={verify['pages']} "
                       f"rows={len(verify['rows'] or [])} pagination_ok={good} | {why}")
