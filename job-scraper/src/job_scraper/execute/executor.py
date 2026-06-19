@@ -41,7 +41,7 @@ def run_once(art):
     def on_page(batch):
         prog["pages"] += 1
         prog["rows"] += len(batch)
-        good, dropped = normalize(batch, cpc_id)  # job_ref namespaced on cpc_id; drops bad rows
+        good, dropped = normalize(batch, cpc_id, seed_url)  # job_ref on cpc_id; drops bad rows
         prog["good"] += len(good)
         prog["dropped"] += dropped
         saved["n"] += store.save_records(good)  # only GOOD records reach Mongo
