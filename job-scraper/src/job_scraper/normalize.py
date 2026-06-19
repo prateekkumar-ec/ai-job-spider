@@ -48,6 +48,7 @@ class Job(_Coerce):
     job_ref: str                    # THE dedup key (sha1 of cpc_id + the job's identity fields)
     cpc_id: str                     # which onboarding/CPC produced this job (also tells the source)
     job: JobContent                 # always supplied by to_job(); no default (JobContent now requires title/description)
+    job_url_synthetic: Optional[bool] = None  # True when WE generated job_url (it was null/dup); absent otherwise
     raw: dict[str, Any] = {}        # the exact row the scraper produced — audit of what was retrieved
 
 
@@ -133,7 +134,8 @@ def to_job(row, cpc_id, dup_urls=frozenset(), seed_url=None):
     job_ref = hashlib.sha1(f"{cpc_id}|{basis}".encode("utf-8", "ignore")).hexdigest()
 
     job_url = g("job_url")
-    if url_needs_fix(job_url, dup_urls):  # null or shared across the batch -> make it unique+harmless
+    synthetic = url_needs_fix(job_url, dup_urls)  # null or shared across the batch
+    if synthetic:                                 # -> make it unique + harmless, and flag it
         job_url = _unique_url(job_url, seed_url, g("job_id"), g("job_title"), g("location"))
 
     content = JobContent(
@@ -153,7 +155,8 @@ def to_job(row, cpc_id, dup_urls=frozenset(), seed_url=None):
         responsibilities=g("responsibilities"),
         benefits=g("benefits"),
     )
-    job = Job(job_ref=job_ref, cpc_id=cpc_id, job=content, raw=row)
+    job = Job(job_ref=job_ref, cpc_id=cpc_id, job=content,
+              job_url_synthetic=synthetic or None, raw=row)
     # pydantic validated/coerced the shape; prune null/empty so the stored doc stays lean.
     return _compact(job.model_dump())
 
