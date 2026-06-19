@@ -8,16 +8,16 @@ from urllib.parse import urlparse
 from job_scraper import config  # noqa: F401  -- importing config loads .env once for the whole app
 
 
+def _stage_total(u):  # total tokens for one stage; derived (no stored dupe of input+output)
+    u = u or {}
+    return u.get("input", 0) + u.get("output", 0)
+
+
 def _tokens(rc, gen):
     ex = (rc or {}).get("usage") or {}
     ge = (gen or {}).get("usage") or {}
     return {"explore": ex, "generate": ge,
-            "total": ex.get("total", 0) + ge.get("total", 0)}
-
-
-def cmd_recon(args):
-    from job_scraper.generate.recon import recon
-    print(json.dumps(recon(args.url), indent=2)[:20000])
+            "total": _stage_total(ex) + _stage_total(ge)}
 
 
 def cmd_explore(args):
@@ -45,24 +45,22 @@ def cmd_explore(args):
     print(json.dumps(out, indent=2, default=str)[:20000])
 
 
-def _onboard(url, dumb=False, cpc_id=None):
+def _onboard(url, cpc_id=None):
     # one site, end to end, identified by cpc_id (the unique key). Returns a result dict and NEVER
     # calls sys.exit, so batch() can keep going. explorer_input is saved before generate, so a
     # generate failure is regen-able. CLI/manual onboards with no cpc_id get a generated one.
-    from job_scraper.generate.recon import recon
     from job_scraper.generate.explorer import explore
     from job_scraper.generate.generator import generate
     from job_scraper import store
     cpc_id = cpc_id or f"manual_{uuid.uuid4()}"  # manual onboards generate their own id
     site = urlparse(url).hostname
-    discover = recon if dumb else explore
     print(f"[onboard] cpc_id={cpc_id} | {url}")
-    print(f"[{discover.__name__}] {url}")
-    rc = discover(url)
+    print(f"[explore] {url}")
+    rc = explore(url)
     if rc.get("blocked"):  # explorer bailed (bot-wall / inaccessible) — no point generating
         store.save_explorer_input(cpc_id, url, rc)
         store.mark_onboard_failed(cpc_id, f"explore blocked: {rc['blocked']}")  # don't leave 'active'
-        tk = (rc.get("usage") or {}).get("total", 0)
+        tk = _stage_total(rc.get("usage"))
         print(f"[discover] BLOCKED — {rc['blocked']}; skipping generate (explore tokens={tk})")
         print(f"[store] artifact marked failed; re-explore later with `job-scraper onboard {url}`")
         return {"cpc_id": cpc_id, "site": site, "ok": False, "rows": 0, "pages": None,
@@ -91,8 +89,8 @@ def _onboard(url, dumb=False, cpc_id=None):
     store.save_artifact(cpc_id, url, gen["code"], gen["allow_hosts"], gen["notes"],
                         explorer_input=rc, status=status, error=err, tokens=tokens, sample=sample)
     rows, pg = len(v.get("rows") or []), v.get("pages")
-    print(f"[tokens] explore={tokens['explore'].get('total', 0)} "
-          f"generate={tokens['generate'].get('total', 0)} total={tokens['total']}")
+    print(f"[tokens] explore={_stage_total(tokens['explore'])} "
+          f"generate={_stage_total(tokens['generate'])} total={tokens['total']}")
     if ok:
         print(f"[store] saved ACTIVE artifact {cpc_id} for {site} ({rows} rows across {pg} pages)")
     else:
@@ -103,7 +101,7 @@ def _onboard(url, dumb=False, cpc_id=None):
 
 
 def cmd_onboard(args):
-    res = _onboard(args.url, dumb=args.dumb, cpc_id=args.cpc_id)
+    res = _onboard(args.url, cpc_id=args.cpc_id)
     if not res["ok"]:
         sys.exit(1)
 
@@ -129,7 +127,7 @@ def cmd_batch(args):
                 continue
         print(f"\n=========== [{i}/{len(urls)}] {url} ===========")
         try:
-            results.append(_onboard(url, dumb=args.dumb))
+            results.append(_onboard(url))
         except KeyboardInterrupt:
             print("\n[batch] interrupted — stopping early")
             break
@@ -215,7 +213,6 @@ def cmd_onboard_worker(args):
 
 
 CPC_HELP = "cpc_id (the unique key); also accepts a seed_url or hostname (newest artifact for it)"
-DUMB_HELP = "use fast non-AI recon instead of the AI browser explorer"
 
 
 def main():
@@ -228,7 +225,6 @@ def main():
             commands, grouped:
 
               inspect one site (saves nothing)
-                recon            quick non-AI recon of a URL
                 explore          AI browser recon of a URL
 
               build & store a scraper
@@ -250,10 +246,6 @@ def main():
     sub = p.add_subparsers(title="commands", metavar="<command>", required=True)
 
     # ---- inspect one site (nothing is saved) -------------------------------------------------
-    sp = sub.add_parser("recon", help="quick non-AI recon of a URL")
-    sp.add_argument("url")
-    sp.set_defaults(fn=cmd_recon)
-
     sp = sub.add_parser("explore", help="AI browser recon of a URL")
     sp.add_argument("url")
     sp.set_defaults(fn=cmd_explore)
@@ -263,12 +255,10 @@ def main():
     sp.add_argument("url")
     sp.add_argument("--cpc-id", dest="cpc_id", default=None,
                     help="external CPC id (the unique key); generated as manual_<uuid4> if omitted")
-    sp.add_argument("--dumb", action="store_true", help=DUMB_HELP)
     sp.set_defaults(fn=cmd_onboard)
 
     sp = sub.add_parser("batch", help="onboard many URLs from a file (one per line, # comments)")
     sp.add_argument("file")
-    sp.add_argument("--dumb", action="store_true", help=DUMB_HELP)
     sp.add_argument("--skip-existing", action="store_true",
                     help="skip sites that already have an active artifact (resumable)")
     sp.set_defaults(fn=cmd_batch)

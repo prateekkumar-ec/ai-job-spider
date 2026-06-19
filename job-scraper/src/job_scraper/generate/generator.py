@@ -4,16 +4,17 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
 from openai import OpenAI
 from job_scraper import config
+from job_scraper.usage import accumulate_token_details
 from job_scraper.runner import run_scraper
 
-MODEL = config.OPENAI_MODEL
+MODEL = config.GENERATOR_MODEL
 
 CANONICAL = [
-    "job_title", "job_id", "company_name_from_site", "location", "country",
-    "salary", "min_salary", "max_salary", "salary_payment_type", "industry",
-    "job_description", "job_posting_date", "job_department", "job_sub_department",
+    "job_title", "job_id", "location",
+    "salary", "min_salary", "max_salary", "salary_payment_type",
+    "job_description", "job_posting_date",
     "employment_type", "requirements", "skills_required", "qualification",
-    "experience_required", "contract_type", "benefits", "remote_location",
+    "experience_required", "benefits",
     "responsibilities", "job_url",
 ]
 
@@ -176,9 +177,12 @@ COOKIES — a LAST RESORT (stale hardcoded cookies rot and force regeneration):
   captured a session cookie; prime before concluding "no jobs".
 - Still blocked: try Web(impersonate="chrome"). NEVER hardcode recon cookie values (stale).
 
-OUTPUT (prevents data loss) — map each record to these canonical keys where the data exists:
-{fields}. job_url is the canonical URL of the job's public posting page. Put any extra site field
-under a dict key "extra"; leave a canonical key out/null if the site lacks it — never drop data.
+OUTPUT — emit each record using ONLY these canonical keys:
+{fields}. job_url is the canonical URL of the job's public posting page. Do NOT invent or add any
+other key — fields not in this list are NOT stored, so don't spend effort scraping them. Leave a
+canonical key out/null if the site lacks it. EXCEPTION — location is OPTIONAL but HIGH PRIORITY:
+make a real effort to extract it (check both the listing and the detail page); a record without it
+is still saved, but treat a missing location as a last resort, not the default.
 
 RESILIENCE (harden the FINAL version) — production runs forever and unattended, so one bad row
 or one bad page must NEVER sink the whole scrape. Real listings carry the occasional non-job row
@@ -239,26 +243,22 @@ def _allow_hosts(rc):
 TOOLS = [
     {
         "type": "function",
-        "function": {
-            "name": "run_candidate",
-            "description": "Run candidate scraper code live in the sandbox and return rows/errors.",
-            "parameters": {
-                "type": "object",
-                "properties": {"code": {"type": "string"}},
-                "required": ["code"],
-            },
+        "name": "run_candidate",
+        "description": "Run candidate scraper code live in the sandbox and return rows/errors.",
+        "parameters": {
+            "type": "object",
+            "properties": {"code": {"type": "string"}},
+            "required": ["code"],
         },
     },
     {
         "type": "function",
-        "function": {
-            "name": "finalize",
-            "description": "Store the final, tested scraper code as the artifact.",
-            "parameters": {
-                "type": "object",
-                "properties": {"code": {"type": "string"}, "notes": {"type": "string"}},
-                "required": ["code"],
-            },
+        "name": "finalize",
+        "description": "Store the final, tested scraper code as the artifact.",
+        "parameters": {
+            "type": "object",
+            "properties": {"code": {"type": "string"}, "notes": {"type": "string"}},
+            "required": ["code"],
         },
     },
 ]
@@ -361,20 +361,21 @@ def _trim_sample(rows, n=2, cap=300):
     return out
 
 
-def _bound_context(messages, keep_tail=4):
-    # keep system + RECON (messages[:2]) and the last `keep_tail` messages FULL; stub older tool
-    # results and elide older candidate code so context stays bounded across many iterations
-    # (the model's latest attempt + its reasoning carry forward; old verbatim code/logs don't).
+def _bound_context(messages, keep_tail=6):
+    # keep system + RECON (messages[:2]) and the last `keep_tail` items FULL; stub older tool
+    # results and drop older candidate code so context stays bounded across many iterations
+    # (the model's latest attempt carries forward; old verbatim code/logs don't). Items are
+    # Responses input items: function_call_output (tool result), function_call (the call +
+    # candidate code), and assistant text messages.
     cut = len(messages) - keep_tail
     for m in messages[2:max(2, cut)]:
-        role = m.get("role")
-        if role == "tool" and m.get("content") != "[earlier result elided]":
-            m["content"] = "[earlier result elided]"
-        elif role == "assistant":
-            if m.get("content"):
-                m["content"] = ""
-            for tc in m.get("tool_calls") or []:
-                tc["function"]["arguments"] = "{}"  # drop old candidate code
+        t = m.get("type")
+        if t == "function_call_output" and m.get("output") != "[earlier result elided]":
+            m["output"] = "[earlier result elided]"
+        elif t == "function_call":
+            m["arguments"] = "{}"  # drop old candidate code
+        elif m.get("role") == "assistant" and m.get("content"):
+            m["content"] = ""
 
 
 def generate(rc, max_iters=20):
@@ -442,37 +443,39 @@ def generate(rc, max_iters=20):
         {"role": "user", "content": "RECON:\n" + json.dumps(user, default=str)[:200000]},
     ]
     last, prev_sig, stuck = None, None, 0
-    usage = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
+    # model + the three rate buckets, so the run can be priced later. input includes cached
+    # (split out — cached bills cheaper); output includes reasoning tokens (billed as output).
+    usage = {"model": MODEL, "input": 0, "cached": 0, "output": 0, "calls": 0}
     for step in range(1, max_iters + 1):
         _bound_context(messages)  # stub older turns so context stays under the model limit
-        resp = client.chat.completions.create(
-            model=MODEL, messages=messages, tools=TOOLS, temperature=0
+        resp = client.responses.create(
+            model=MODEL, input=messages, tools=TOOLS,
+            reasoning={"effort": config.REASONING_EFFORT}
         )
         u = getattr(resp, "usage", None)
         if u:
-            usage["prompt"] += u.prompt_tokens
-            usage["completion"] += u.completion_tokens
-            usage["total"] += u.total_tokens
+            usage["input"] += u.input_tokens
+            usage["output"] += u.output_tokens
             usage["calls"] += 1
-        msg = resp.choices[0].message
-        am = {"role": "assistant", "content": msg.content or ""}  # store as dict so _bound_context can elide it
-        if msg.tool_calls:
-            am["tool_calls"] = [{"id": tc.id, "type": "function",
-                                 "function": {"name": tc.function.name,
-                                              "arguments": tc.function.arguments}}
-                                for tc in msg.tool_calls]
-        messages.append(am)
-        # the model's reasoning, in FULL — but drop any ```fenced code``` it pasted into its prose
-        # (the real candidate is shown as "run_candidate (N chars)", not dumped here).
-        reasoning = re.sub(r"```.*?```", "[code omitted]", (msg.content or ""), flags=re.S).strip()
+            accumulate_token_details(usage, u)
+        calls = [it for it in resp.output if getattr(it, "type", None) == "function_call"]
+        text = resp.output_text or ""
+        if text:  # store as dict so _bound_context can elide it
+            messages.append({"role": "assistant", "content": text})
+        # the model's prose, in FULL — but drop any ```fenced code``` it pasted in (the real
+        # candidate is shown as "run_candidate (N chars)", not dumped here).
+        reasoning = re.sub(r"```.*?```", "[code omitted]", text, flags=re.S).strip()
         if reasoning:
             print(f"\n\U0001f9e0 [generator {step}/{max_iters}] {reasoning}")
-        if not msg.tool_calls:
+        if not calls:
             messages.append({"role": "user", "content": "Use run_candidate or finalize."})
             continue
-        for tc in msg.tool_calls:
-            args = json.loads(tc.function.arguments)
-            if tc.function.name == "run_candidate":
+        for tc in calls:
+            # function_call must precede its function_call_output in the input list
+            messages.append({"type": "function_call", "call_id": tc.call_id,
+                             "name": tc.name, "arguments": tc.arguments})
+            args = json.loads(tc.arguments)
+            if tc.name == "run_candidate":
                 print(f"   → run_candidate ({len(args.get('code') or '')} chars)")
                 res = run_scraper(args["code"], allow, max_pages=verify_pages)
                 last = (args["code"], res)
@@ -524,9 +527,9 @@ def generate(rc, max_iters=20):
                         "tokens differently) or STOP. One more identical result ends the run.")
                 # NOTE: coverage is judged at finalize ONLY — a PROBE deliberately yields a few
                 # records, so warning about it here just sends the model chasing phantom "drops".
-                messages.append({"role": "tool", "tool_call_id": tc.id,
-                                 "content": json.dumps(preview)[:8000]})  # truncated for the llm
-            elif tc.function.name == "finalize":
+                messages.append({"type": "function_call_output", "call_id": tc.call_id,
+                                 "output": json.dumps(preview)[:8000]})  # truncated for the llm
+            elif tc.name == "finalize":
                 print(f"   → finalize ({len(args.get('code') or '')} chars)")
                 verify = run_scraper(args["code"], allow, max_pages=verify_pages)
                 good, why = paginates_ok(verify)
@@ -549,8 +552,8 @@ def generate(rc, max_iters=20):
                     return {"ok": True, "code": args["code"], "notes": args.get("notes", ""),
                             "allow_hosts": allow, "verify": verify, "usage": usage}
                 print(f"   ✗ rejected: {why}")
-                messages.append({"role": "tool", "tool_call_id": tc.id,
-                                 "content": json.dumps({"rejected": True, "reason": why,
+                messages.append({"type": "function_call_output", "call_id": tc.call_id,
+                                 "output": json.dumps({"rejected": True, "reason": why,
                                  "error": verify["error"]})[:8000]})  # truncated for the llm
         if stuck >= 2:  # 3 identical run results in a row — bail instead of burning iterations
             print("   ⚠ no progress (3 identical results) — stopping early")

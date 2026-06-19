@@ -1,5 +1,7 @@
+import re
 import hashlib
 from typing import Optional, Any, Annotated
+from bs4 import BeautifulSoup
 from pydantic import BaseModel, StringConstraints, ConfigDict
 
 # required + non-empty (whitespace-stripped). Used for the fields a job MUST have to be saved.
@@ -15,7 +17,6 @@ class _Coerce(BaseModel):
 
 class Location(_Coerce):
     name: Optional[str] = None
-    country: Optional[str] = None
 
 
 class Salary(_Coerce):
@@ -25,12 +26,6 @@ class Salary(_Coerce):
     unit: Optional[str] = None
 
 
-class Category(_Coerce):
-    industry: Optional[str] = None
-    department: Optional[str] = None
-    sub_department: Optional[str] = None
-
-
 class JobContent(_Coerce):
     title: Required                 # must be present + non-empty, else the record is dropped
     job_id: Optional[str] = None
@@ -38,12 +33,8 @@ class JobContent(_Coerce):
     description: Required           # must be present + non-empty, else the record is dropped
     posted_date: Optional[str] = None
     employment_type: Optional[str] = None
-    contract_type: Optional[str] = None
-    remote: Optional[str] = None
-    company: Optional[str] = None
     location: Location = Location()
     salary: Salary = Salary()
-    category: Category = Category()
     requirements: Optional[Any] = None
     qualification: Optional[str] = None
     experience: Optional[str] = None
@@ -56,27 +47,42 @@ class Job(_Coerce):
     job_ref: str                    # THE dedup key (sha1 of cpc_id + the job's identity fields)
     cpc_id: str                     # which onboarding/CPC produced this job (also tells the source)
     job: JobContent                 # always supplied by to_job(); no default (JobContent now requires title/description)
-    extra: dict[str, Any] = {}
-    raw: dict[str, Any] = {}
+    raw: dict[str, Any] = {}        # the exact row the scraper produced — audit of what was retrieved
 
 
 CANONICAL_KEYS = {
-    "job_title", "job_id", "company_name_from_site", "location", "country",
-    "salary", "min_salary", "max_salary", "salary_payment_type", "industry",
-    "job_description", "job_posting_date", "job_department", "job_sub_department",
+    "job_title", "job_id", "location",
+    "salary", "min_salary", "max_salary", "salary_payment_type",
+    "job_description", "job_posting_date",
     "employment_type", "requirements", "skills_required", "qualification",
-    "experience_required", "contract_type", "benefits", "remote_location",
+    "experience_required", "benefits",
     "responsibilities", "job_url",
 }
 
 
+_WS = re.compile(r"\s+")
+
+
+def _clean(v):
+    # sanitize a value before storing: strip HTML markup (descriptions often arrive as raw HTML)
+    # and collapse runs of whitespace/newlines to single spaces, trimmed. recurses into lists/dicts
+    # (skills/requirements may be lists); leaves non-strings (numbers, None) untouched.
+    if isinstance(v, str):
+        if "<" in v and ">" in v:                 # carries HTML — strip tags down to text
+            v = BeautifulSoup(v, "lxml").get_text(" ")
+        return _WS.sub(" ", v).strip()
+    if isinstance(v, list):
+        return [_clean(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _clean(x) for k, x in v.items()}
+    return v
+
+
 def to_job(row, cpc_id):
-    g = {k: v for k, v in row.items() if k in CANONICAL_KEYS}.get
-    extra = {k: v for k, v in row.items()
-             if k not in CANONICAL_KEYS
-             and k not in ("extra", "raw", "_id", "job_ref", "cpc_id", "source_url")}
-    if isinstance(row.get("extra"), dict):
-        extra.update(row["extra"])
+    # sanitize the canonical values we store; raw (below) keeps the ORIGINAL untouched row so we
+    # always know exactly what the scraper retrieved. cleaning runs BEFORE the required check, so a
+    # description that is only HTML/whitespace collapses to "" and the row is correctly dropped.
+    g = {k: _clean(v) for k, v in row.items() if k in CANONICAL_KEYS}.get
 
     # job_ref is THE dedup key, namespaced on the CPC id (two cpc_ids may scrape the SAME seed_url,
     # so their jobs must stay distinct). basis = the job's stable identity fields.
@@ -90,14 +96,9 @@ def to_job(row, cpc_id):
         description=g("job_description"),
         posted_date=g("job_posting_date"),
         employment_type=g("employment_type"),
-        contract_type=g("contract_type"),
-        remote=g("remote_location"),
-        company=g("company_name_from_site"),
-        location=Location(name=g("location"), country=g("country")),
+        location=Location(name=g("location")),
         salary=Salary(value=g("salary"), min=g("min_salary"),
                       max=g("max_salary"), unit=g("salary_payment_type")),
-        category=Category(industry=g("industry"), department=g("job_department"),
-                          sub_department=g("job_sub_department")),
         requirements=g("requirements"),
         qualification=g("qualification"),
         experience=g("experience_required"),
@@ -105,7 +106,7 @@ def to_job(row, cpc_id):
         responsibilities=g("responsibilities"),
         benefits=g("benefits"),
     )
-    job = Job(job_ref=job_ref, cpc_id=cpc_id, job=content, extra=extra, raw=row)
+    job = Job(job_ref=job_ref, cpc_id=cpc_id, job=content, raw=row)
     return job.model_dump()
 
 
