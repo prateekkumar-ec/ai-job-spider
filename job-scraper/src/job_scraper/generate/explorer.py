@@ -7,13 +7,13 @@ from playwright.sync_api import sync_playwright
 from job_scraper import config
 from job_scraper.usage import accumulate_token_details
 from job_scraper.generate.netutils import (KEEP_CT, junk, find_array, useful_cookies,
-                      is_jsonp_api, unwrap_jsonp, base_domain, body_view, js_data_array,
-                      ld_from_html)
+                      is_jsonp_api, unwrap_jsonp, base_domain, body_view, job_data_array,
+                      count_job_arrays, ld_from_html)
 from job_scraper.generate.explorer_tools import build_tools_and_handlers
 
 # Some sites (Next.js/React) bake their job listings into a first-party JS chunk instead of a JSON
 # API, so the normal content-type gate would drop them. We rescue ONLY first-party, non-JSONP JS
-# that is modest in size AND whose embedded array looks like job data (see netutils.js_data_array).
+# that is modest in size AND whose embedded array looks like job data (see netutils.job_data_array).
 JS_DATA_MAX = 1_500_000       # bytes; bigger first-party JS is almost certainly a code bundle
 
 MODEL = config.EXPLORER_MODEL
@@ -45,23 +45,23 @@ whose jobs have no separate detail page (descriptions embedded in the listing �
 small single-page career pages with only a few jobs) is NOT inaccessible: finish it with
 per_job_detail_page=false. Never abort just because there is no per-job detail page.
 
-On EVERY tool call set "reason" to a short first-person narration of what you just
-observed and what you are about to do, e.g. "Looks like the home page, looking for a
-careers link", "Counting the real job cards to see how many a page holds", "No job
-API on the detail page, I'll parse the HTML directly".
-
 Your eyes and hands on the page:
 - goto(url): navigate AND get the page back as TRIMMED HTML — its real structure with
   the actual class names, repeated siblings collapsed, noise removed. READ it to learn
-  the real selectors instead of guessing.
+  the real selectors instead of guessing. Note this is the BROWSER-RENDERED DOM (the page
+  AFTER its JavaScript has run); the scraper is browserless and only ever sees the RAW server
+  HTML, which can differ. A selector here counts for data_source=page ONLY if it also exists
+  in that raw HTML; if it does not, the page may be client-rendered and its jobs come from a
+  captured request rather than the page — so do NOT finish with data_source=page.
 - observe(): the current page's structure — url, title, headings, and every
   interactive element with a stable `ref`. To click reliably, use click(ref=N) with a
   ref observe() gave you.
-- query(selector): run a CSS selector against the LIVE DOM and get the match COUNT
-  plus a few sample elements. Use the real classes/hrefs you SAW in the goto HTML; do
+- query(selector): run a CSS selector against the LIVE (rendered) DOM and get the match
+  COUNT plus a few sample elements. Use the real classes/hrefs you SAW in the goto HTML; do
   not guess names. READ the samples — a match is NOT proof; confirm they hold real job
-  TITLES/data. Pass index=N to run the selector on a CAPTURED response's HTML instead of
-  the live page.
+  TITLES/data. A live-DOM count reflects the RENDERED page, so it can include elements the
+  browserless scraper never receives; pass index=N to run the SAME selector against a
+  CAPTURED response's RAW HTML — that raw match is what a data_source=page selector must have.
 - save_page(kind, calls=[index]): SNAPSHOT this page for the generator once you've
   concluded what it is — records the page (url+html) and the captured call(s) carrying its
   jobs. kind='listing' (snapshot page 1, then each next page you confirm) or 'job_detail'.
@@ -72,9 +72,10 @@ Your eyes and hands on the page:
 
 Never goto an API/data request in the browser — you already have its response captured;
 read it with inspect_request and query(selector, index=N). Only goto real pages, and move
-through the site via its links and buttons. If a page is an empty shell (listing inside an
-iframe), the live DOM/query show nothing — the jobs are in a captured call; inspect_request
-the captured requests to find them.
+through the site via its links and buttons. If the page is NOT the real source — an empty shell (e.g. a listing inside an
+iframe, where the live DOM shows nothing) OR a client-rendered page (the jobs show in the
+rendered DOM but are absent from the raw page HTML) — the jobs come from a captured request;
+inspect_request the captured requests to find the one that holds them.
 
 Cookie/consent banners are dismissed automatically after every goto.
 
@@ -127,6 +128,10 @@ Work through it:
 Then call finish: report the `items_selector` you VERIFIED with query() and the `plan`
 (see its description for what it must cover). Do not finish until you have confirmed,
 by counting and comparing pages, how many jobs there are and how to page through them."""
+
+if config.SHOW_REASONING:  # dev-only narration (gated like the generator); off = zero cost in prod
+    SYSTEM += ('\n\nNARRATION: on EVERY tool call also set "reason" to a short first-person sentence '
+               "— what you just observed and what you are about to do.")
 
 
 def _approx_tokens(n):
@@ -228,7 +233,7 @@ def _drop_reason(resp, ct, url, page_host=None):
         body = resp.text()
         if len(body) > JS_DATA_MAX:
             return "drop-js-big", None       # too large to be a data chunk; a real bundle
-        if not js_data_array(body):
+        if not job_data_array(body):
             return "drop-js-code", None      # framework/code chunk — array isn't job data
         return None, body                    # data-bearing JS — keep it
     jsonp = is_jsonp_api(url)
@@ -305,12 +310,17 @@ def explore(url, max_steps=40):
                     has_array = find_array(json.loads(body)) if looks_json else False
                 except Exception:
                     has_array = False
+                hint = None
                 if not has_array and "javascript" in ct:  # kept JS passed the data-array gate
                     has_array = True
+                    n = count_job_arrays(body)            # how many job-like arrays it embeds
+                    if n:
+                        hint = (f"{n} suspected job-data array(s) embedded in this JS chunk — most JS "
+                                "is dropped as code, so this is a likely data source, not junk")
                 captured.append({
                     "url": url, "method": req.method, "seq": req_start_seq,
                     "status": resp.status, "request_headers": dict(req.headers),
-                    "post_data": req.post_data, "content_type": ct,
+                    "post_data": req.post_data, "content_type": ct, "hint": hint,
                     "size": len(body), "has_array": has_array,
                     "anchor_count": body.lower().count("<a ") if "html" in ct else 0,
                     "response": body,  # FULL body kept — query(index)/inspect parse it for
@@ -340,6 +350,7 @@ def explore(url, max_steps=40):
             _elide_context(messages)
             resp = client.responses.create(
                 model=MODEL, input=messages, tools=tools,
+                parallel_tool_calls=False,  # one action per turn: act -> observe -> react
                 reasoning={"effort": config.REASONING_EFFORT})
             u = getattr(resp, "usage", None)
             if u:

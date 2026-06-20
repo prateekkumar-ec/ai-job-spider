@@ -23,10 +23,12 @@ SYSTEM = """You write a Python web scraper for ONE website, from recon already g
 Work THE FLOW below in order; each step points to a section in REFERENCE for the details.
 
 You are AUTONOMOUS — there is NO human to talk to. NEVER ask questions or for confirmation
-("Would you like…", "Shall I proceed?"); no one will answer and the run just stalls. Every turn,
-make a CONCRETE change to the code and call run_candidate or finalize. Re-submitting identical
-code wastes a turn and ends the run on the no-progress breaker — if a result repeats, change
-something real (fix the failing line, add the HTML fallback, build the full loop), don't re-run.
+("Would you like…", "Shall I proceed?"); no one will answer and the run just stalls. Every turn, ACT. run_candidate is your DEBUGGER — run
+code and READ its logs as often as you need to understand the data; it is NEVER judged, so iterate
+freely (probe, fix, re-run). Call finalize ONLY when you believe the scraper is correct: it VERIFIES
+the code and, if it fails, REJECTS with a reason — fix THAT and finalize again. Re-finalizing the SAME
+failing code ends the run on the no-progress breaker (3 identical rejections), so each finalize must
+change something real.
 
 ========== THE FLOW ==========
 1. READ & CROSS-CHECK [INPUTS]. Read the PLAN, then check it against the RECON captures — the
@@ -92,14 +94,34 @@ TRANSPORT — only the `hitweb` toolkit (NO httpx / requests / urllib / playwrig
   Web() already handles the egress proxy, per-request timeout, and retries/backoff on
   timeouts / 429 / 5xx — do NOT write retry loops. If plain Web() is blocked (403 / empty /
   bot wall), use web = Web(impersonate="chrome") (real Chrome TLS/JA3, still browserless).
-  Importable: standard library, hitweb, utility, lxml, parsel — nothing else.
-  utility.loads(text): tolerant JSON load that faithfully repairs invalid JSON (e.g. JSON-LD
-  with raw unescaped HTML in "description") — use it for any JSON body instead of json.loads.
-  Give it JSON TEXT, never a whole HTML page. utility.jobposting(html): returns a page's
-  JobPosting JSON-LD by scanning ALL <script application/ld+json> blocks and selecting by @type
-  — use THIS for detail-page JSON-LD; do NOT hand-pick one <script> and loads() it (the
-  JobPosting is often not the first block). utility.show(label, value): your debugger [DEBUG].
-  Egress is locked to an allowlist; other hosts fail closed.
+  Importable: standard library, hitweb, utility, lxml, parsel — nothing else. Egress is locked
+  to an allowlist; other hosts fail closed.
+
+HELPERS — the `utility` toolkit (call each as utility.<name>):
+- show(label, value): your debugger; probe any value at every checkpoint — its compact, type-aware
+  view comes back to you as `logs` (the view detail + the order to probe in are in DEBUG).
+- loads(text): tolerant JSON load that faithfully repairs invalid JSON (e.g. JSON-LD with raw
+  unescaped HTML in "description") — use it for any JSON body instead of json.loads. Give it JSON
+  TEXT, never a whole HTML page.
+- js_objects(text, contains, keys=False): reads jobs baked into a JS bundle/chunk (recon shows the
+  source as format "js_embedded_data") — a JS OBJECT LITERAL, NOT JSON (unquoted keys + `backtick`
+  strings), which loads()/json.loads CANNOT read. `contains` is a LIST of strings used in TWO steps —
+  the first is DEBUG-ONLY (while probing), the second is the ONLY one that belongs in final code:
+    1. keys=False (default) — DEBUG ONLY, never in final code: LOCATE the array by passing a few real
+       VALUES you can see right now (e.g. job titles). It returns that array's KEY NAMES so you learn
+       the schema. Those VALUES rotate when postings change, so a keys=False call WILL break later.
+    2. keys=True — this is what your FINAL code calls, exactly ONCE: EXTRACT by passing the KEY NAMES
+       you learned in step 1, now HARDCODED as a literal list. It returns the OBJECTS (list of dicts).
+  Keys are STABLE across deploys/postings; title/id VALUES rotate. So: use keys=False ONLY to discover
+  the schema during DEBUG, then DELETE that call — final code is a SINGLE js_objects(text, [..key
+  names..], keys=True) with the key names written in as literals, and ZERO keys=False calls and ZERO
+  hardcoded values. ALWAYS show() the result and CONFIRM it is the jobs.
+- jobposting(html): returns a page's JobPosting JSON-LD by scanning ALL <script application/ld+json>
+  blocks and selecting by @type — use THIS for detail-page JSON-LD; do NOT hand-pick one <script>
+  and loads() it (the JobPosting is often not the first block).
+- enc(value): percent-encode ONE URL path piece built from scraped data, so a '/'/space/'&' in it
+  can't corrupt the path and silently fetch the WRONG page (a frequent cause of missing
+  descriptions). Wrap each data-derived path piece; NEVER build it with a bare f-string.
 
 REPLAY (data_source "network_call") — the captured network_call IS the request that works;
 reproduce it COMPLETELY:
@@ -109,6 +131,21 @@ reproduce it COMPLETELY:
 - Do NOT hand-shorten the url or drop params that look empty or irrelevant (e.g. `&fc=&fl=`,
   `SearchType=5`, module-name params). Many endpoints return EMPTY results (blank result/filters
   arrays) when ANY expected param is missing — keep them all, even blank ones.
+- A HASHED url ROTATES: a captured url whose path/filename carries a content hash or build id (e.g.
+  /assets/index-<hash>.js) will be DIFFERENT after the site's next deploy, so a hardcoded one WILL
+  404 and yield 0 — never embed the captured hash, even as a fallback. Take its PATTERN — the same
+  path shape with the hash part wildcarded — then GET the page and find EVERY url in its head matching
+  that pattern (any hash; check <script src> AND <link href>/preload). Do NOT try to
+  guess WHICH one holds the data: fetch them ALL, parse each fetched BODY (a JS chunk -> js_objects),
+  and use the one whose body actually yields the jobs. Parse the FETCHED bodies, never the page (the
+  page only lists the candidates).
+- PICK the right body by STRUCTURE, never by a scraped VALUE. To choose among the fetched chunks,
+  run js_objects(body, [..key names..], keys=True) on EACH and keep the first that returns objects —
+  do NOT pre-filter chunks with `if "<a job title>" in body` or any other hardcoded title/id/text. A
+  VALUE-based test (a specific title, id, or description string in an `if`, `in`, regex or filter) is
+  the SAME rotation trap as a keys=False locate: it passes verify today and silently yields 0 the
+  moment postings change. RULE: no scraped VALUE may ever appear as a literal in final code or gate
+  control flow — only KEY NAMES and structure may.
 - DYNAMIC TOKENS you'll see TRUNCATED in the body ("…(+N more chars)") — __VIEWSTATE,
   __EVENTVALIDATION, CSRF/anti-forgery tokens — are session-bound and CANNOT be replayed stale.
   GET the page first on the reused web=Web(), harvest the FRESH values from its hidden inputs
@@ -153,10 +190,9 @@ detail ONLY if the listing already carries every needed field (e.g. a rich JSON 
   'network_call'. Do NOT grab a listing field like apply_url/applyUrl pointing to an EXTERNAL
   apply/login host — it isn't the content page and isn't allowlisted (the fetch fails closed).
   The host/shape you fetch must equal detail.samples'.
-- When ANY path piece is built from data (a title/slug), wrap it in utility.enc(value) — NEVER a
-  bare f-string: it percent-encodes that piece so a '/'/space/'&' in a title can't corrupt the
-  path and silently fetch the WRONG page (a frequent cause of missing descriptions). Then CONFIRM
-  the fetched page is the right job (title/id matches the listing) before trusting it.
+- When ANY path piece is built from data (a title/slug), wrap it in utility.enc(value), NEVER a
+  bare f-string (see HELPERS for why). Then CONFIRM the fetched page is the right job (title/id
+  matches the listing) before trusting it.
 - CONFIRM what the detail fetch returned, then parse — do NOT assume a format:
     * HTML: parse with lxml/parsel. For JSON-LD, call utility.jobposting(response.text) — it
       returns the JobPosting object by scanning ALL <script type="application/ld+json"> blocks and
@@ -212,8 +248,7 @@ not crash:
 - Yield only records whose required fields (title + description) are present; skip an item
   missing them rather than emit a half-record.
 
-DEBUG — utility.show(label, value) prints a compact, type-aware view (a string's length+head, a
-list's COUNT+first item, a dict's keys); the run returns these to you as `logs`. Probe in order:
+DEBUG — probe in order with utility.show() (its view comes back to you as `logs`; see HELPERS):
   - the fetch: show("status", r.status), show("body", r.text) — did it return data, and are the
     jobs even IN this response? If not, the data comes from a network_call/API, not this page
     (a #fragment url is client-side only) — replay THAT, don't parse a page that lacks the jobs.
@@ -270,6 +305,16 @@ TOOLS = [
         },
     },
 ]
+
+if config.SHOW_REASONING:  # dev-only narration (like the explorer's `reason` arg): a cheap per-call
+    # sentence, printed each turn. Added to the schema + prompt ONLY when enabled, so prod pays zero.
+    for _t in TOOLS:
+        _t["parameters"]["properties"]["reason"] = {
+            "type": "string",
+            "description": "one short first-person sentence: what you just saw and what you're doing now",
+        }
+    SYSTEM += ('\n\nNARRATION: on EVERY run_candidate/finalize call, also set "reason" to one short '
+               "first-person sentence — what you just observed and what you are about to do.")
 
 
 def _lean_html(html, max_chars=24000):
@@ -369,6 +414,57 @@ def _trim_sample(rows, n=2, cap=300):
     return out
 
 
+_JS_OBJECTS_CALL = re.compile(r"\bjs_objects\s*\(", re.S)
+
+
+def _fragile_js_objects(code):
+    # FINAL code must not LOCATE a JS array by rotating VALUES: js_objects(..., keys=False) (the
+    # default) returns key NAMES from the values you pass — those title/id values vanish when the
+    # site's postings change, so the call returns nothing and the scraper silently yields 0. The
+    # ONLY production-safe form is a single keys=True call with the key names hardcoded. So: any
+    # explicit keys=False, or any js_objects() call that doesn't opt into keys=True, is a reject.
+    if not code or "js_objects" not in code:
+        return None
+    if re.search(r"keys\s*=\s*False", code):
+        return ("final code calls js_objects(..., keys=False) — that LOCATES the array by the real "
+                "VALUES you pass (job titles/ids), which ROTATE when postings change, so it will "
+                "return nothing and the scraper will yield 0 next run. keys=False is for DEBUG only. "
+                "Delete it: final code is a SINGLE js_objects(text, [..key names..], keys=True) with "
+                "the key names you discovered written in as a literal list — no values, no keys=False.")
+    if _JS_OBJECTS_CALL.search(code) and not re.search(r"keys\s*=\s*True", code):
+        return ("final code calls js_objects without keys=True, so it defaults to keys=False (LOCATE "
+                "by value). That depends on rotating job VALUES and will yield 0 when postings change. "
+                "Final code must call js_objects(text, [..key names..], keys=True) with the key names "
+                "hardcoded as a literal list.")
+    return None
+
+
+def _hardcoded_scraped_values(code, rows):
+    # The strongest, most general check against value-rotation fragility: the verify run just
+    # produced the REAL records, so if any of their identity values (a job title/id) appears verbatim
+    # as a literal in the code, the code is locating/filtering/branching on a VALUE that exists TODAY
+    # but vanishes when postings change — it passes verify now and silently yields 0 later. This
+    # catches every shape of the trap (js_objects keys=False, `if "<title>" in body`, a hardcoded
+    # contains=[...titles], a regex on a specific posting) without having to pattern-match each one.
+    if not code or not rows:
+        return None
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        for k in ("job_title", "job_id"):
+            v = r.get(k)
+            v = v.strip() if isinstance(v, str) else None
+            if v and len(v) >= 5 and v in code:
+                return (f"final code contains the literal {v!r} — a scraped {k} from the CURRENT "
+                        "postings. That value rotates when the site's jobs change, so the line using "
+                        "it (a locate/filter/branch) will match nothing next run and the scraper will "
+                        "yield 0. It only passes verify now because that posting still exists. Select "
+                        "data by KEY NAMES and structure ONLY, never by a specific title/id/text — e.g. "
+                        "to pick the right JS chunk, run js_objects(body, [..keys..], keys=True) on each "
+                        "and keep the first that returns objects. Remove the hardcoded value.")
+    return None
+
+
 def _bound_context(messages, keep_tail=6):
     # keep system + RECON (messages[:2]) and the last `keep_tail` items FULL; stub older tool
     # results and drop older candidate code so context stays bounded across many iterations
@@ -458,6 +554,8 @@ def generate(rc, max_iters=20):
         _bound_context(messages)  # stub older turns so context stays under the model limit
         resp = client.responses.create(
             model=MODEL, input=messages, tools=TOOLS,
+            parallel_tool_calls=False,  # one action per turn: probe -> see result -> react (no
+            #                             double sandbox runs, no repeated "[generator N]" line)
             reasoning={"effort": config.REASONING_EFFORT}
         )
         u = getattr(resp, "usage", None)
@@ -470,11 +568,6 @@ def generate(rc, max_iters=20):
         text = resp.output_text or ""
         if text:  # store as dict so _bound_context can elide it
             messages.append({"role": "assistant", "content": text})
-        # the model's prose, in FULL — but drop any ```fenced code``` it pasted in (the real
-        # candidate is shown as "run_candidate (N chars)", not dumped here).
-        reasoning = re.sub(r"```.*?```", "[code omitted]", text, flags=re.S).strip()
-        if reasoning:
-            print(f"\n\U0001f9e0 [generator {step}/{max_iters}] {reasoning}")
         if not calls:
             messages.append({"role": "user", "content": "Use run_candidate or finalize."})
             continue
@@ -483,19 +576,17 @@ def generate(rc, max_iters=20):
             messages.append({"type": "function_call", "call_id": tc.call_id,
                              "name": tc.name, "arguments": tc.arguments})
             args = json.loads(tc.arguments)
+            if config.SHOW_REASONING:  # print the cheap per-call narration (dev only)
+                _r = args.pop("reason", "")
+                if _r:
+                    print(f"\n\U0001f9e0 [generator {step}/{max_iters}] {_r}")
             if tc.name == "run_candidate":
                 print(f"   → run_candidate ({len(args.get('code') or '')} chars)")
                 res = run_scraper(args["code"], allow, max_pages=verify_pages)
                 last = (args["code"], res)
-                good, why = paginates_ok(res)
-                err = (res.get("error") or "").strip()
-                # key the streak on the STABLE outcome (exception MESSAGE, not the volatile
-                # traceback head / body-length / code length) so near-identical failures count
-                # as no progress and the breaker actually fires.
-                err_sig = err.splitlines()[-1][:200] if err else ""
-                sig = (res.get("ok"), len(res.get("rows") or []), good, err_sig)
-                stuck = stuck + 1 if sig == prev_sig else 0  # consecutive same-outcome results
-                prev_sig = sig
+                good, why = paginates_ok(res)  # FEEDBACK only — run_candidate is the DEBUGGER: it is
+                # never judged or counted toward the no-progress breaker. The model probes freely with
+                # utility.show() here; verification (and the breaker) happen at finalize.
                 print(f"   ⤷ sandbox: ok={res['ok']} pages={res['pages']} "
                       f"rows={len(res['rows'] or [])} pagination_ok={good} | {why}")
                 if res.get("error"):  # full traceback to the terminal (not truncated)
@@ -528,17 +619,30 @@ def generate(rc, max_iters=20):
                            f"session (recon captured cookie(s) {cookie_names}): on ONE reused "
                            f"web=Web(), GET the listing page first, THEN the data endpoint."
                            if cookie_names else ""))
-                if stuck:
-                    preview["no_progress"] = (f"IDENTICAL result to your last attempt "
-                        f"({stuck + 1}x in a row). Repeating won't help — change something "
-                        "FUNDAMENTAL (a different endpoint/data_source, harvest the session/"
-                        "tokens differently) or STOP. One more identical result ends the run.")
                 # NOTE: coverage is judged at finalize ONLY — a PROBE deliberately yields a few
                 # records, so warning about it here just sends the model chasing phantom "drops".
                 messages.append({"type": "function_call_output", "call_id": tc.call_id,
                                  "output": json.dumps(preview)[:8000]})  # truncated for the llm
             elif tc.name == "finalize":
                 print(f"   → finalize ({len(args.get('code') or '')} chars)")
+                fragile = _fragile_js_objects(args.get("code"))
+                if fragile:
+                    # static reject BEFORE the sandbox: the code would pass verify today (values
+                    # still present) but break the next time postings rotate. Cheaper to bounce here.
+                    print(f"   ✗ rejected (static): {fragile}")
+                    sig = ("fragile_js_objects",)
+                    stuck = stuck + 1 if sig == prev_sig else 0
+                    prev_sig = sig
+                    rej = {"rejected": True, "reason": fragile}
+                    if stuck:
+                        rej["no_progress"] = (f"SAME rejection {stuck + 1}x in a row — a 3rd identical "
+                                              "rejection ends the run.")
+                    messages.append({"type": "function_call_output", "call_id": tc.call_id,
+                                     "output": json.dumps(rej)})
+                    if stuck >= 2:
+                        print("   ⚠ no progress (3 identical finalize rejections) — stopping early")
+                        break
+                    continue
                 verify = run_scraper(args["code"], allow, max_pages=verify_pages)
                 good, why = paginates_ok(verify)
                 cov = coverage(verify)
@@ -564,6 +668,13 @@ def generate(rc, max_iters=20):
                                "rows lack descriptions, FETCH each job's detail page and merge the "
                                "description in. If the site has no descriptions ANYWHERE, it cannot "
                                "be onboarded.")
+                # value-rotation gate: reject code that hardcodes a scraped title/id (passes today,
+                # yields 0 once postings change). Uses the verify rows as ground truth.
+                if good and verify.get("rows"):
+                    hv = _hardcoded_scraped_values(args["code"], verify["rows"])
+                    if hv:
+                        good = False
+                        why = hv
                 last = (args["code"], verify)
                 print(f"   ⤷ finalize verify: ok={verify['ok']} pages={verify['pages']} "
                       f"rows={len(verify['rows'] or [])} pagination_ok={good} | {why}")
@@ -574,14 +685,25 @@ def generate(rc, max_iters=20):
                     return {"ok": True, "code": args["code"], "notes": args.get("notes", ""),
                             "allow_hosts": allow, "verify": verify, "usage": usage}
                 print(f"   ✗ rejected: {why}")
+                # the no-progress breaker lives HERE (not run_candidate): a finalize is the model
+                # SAYING it's done, so an IDENTICAL finalize rejection repeated is real no-progress.
+                err = (verify.get("error") or "").strip()
+                err_sig = err.splitlines()[-1][:200] if err else why[:160]
+                sig = (len(verify.get("rows") or []), good, err_sig)
+                stuck = stuck + 1 if sig == prev_sig else 0  # consecutive identical finalize rejections
+                prev_sig = sig
+                rejection = {"rejected": True, "reason": why, "error": verify["error"]}
+                if stuck:
+                    rejection["no_progress"] = (f"SAME finalize rejection {stuck + 1}x in a row — you "
+                        "are fixing nothing. Change something FUNDAMENTAL or STOP; one more identical "
+                        "rejection ends the run.")
                 messages.append({"type": "function_call_output", "call_id": tc.call_id,
-                                 "output": json.dumps({"rejected": True, "reason": why,
-                                 "error": verify["error"]})[:8000]})  # truncated for the llm
-        if stuck >= 2:  # 3 identical run results in a row — bail instead of burning iterations
-            print("   ⚠ no progress (3 identical results) — stopping early")
+                                 "output": json.dumps(rejection)[:8000]})  # truncated for the llm
+        if stuck >= 2:  # 3 identical FINALIZE rejections in a row — bail instead of burning iterations
+            print("   ⚠ no progress (3 identical finalize rejections) — stopping early")
             break
     good, _ = paginates_ok(last[1]) if last else (False, "")
-    reason = ("no progress — 3 identical results" if stuck >= 2
+    reason = ("no progress — 3 identical finalize rejections" if stuck >= 2
               else f"max_iters={max_iters} reached")
     print(f"[generate] finished without finalize — ok={good} ({reason})")
     return {"ok": good, "code": last[0] if last else None,
