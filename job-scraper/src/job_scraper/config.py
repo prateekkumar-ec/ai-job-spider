@@ -48,6 +48,9 @@ GENERATOR_MODEL = _str("GENERATOR_MODEL") or OPENAI_MODEL  # scraper code genera
 # reasoning-model effort. these are reasoning models (gpt-5.x / o-series): they reject `temperature`
 # and instead take `reasoning_effort` — keep it low so a 40-step loop doesn't burn reasoning tokens.
 REASONING_EFFORT = _str("REASONING_EFFORT", "low")
+# ask the model for a reasoning SUMMARY and print it — those are extra output tokens (more cost), so
+# turn it on only in local dev to watch the generator think; leave OFF in prod.
+SHOW_REASONING = _bool("SHOW_LLM_REASONING", False)
 
 # --- MongoDB ---
 MONGO_URI = _str("MONGO_URI", "mongodb://localhost:27017")

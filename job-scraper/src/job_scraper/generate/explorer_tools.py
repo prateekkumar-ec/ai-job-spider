@@ -6,6 +6,7 @@ netutils (imported below). The dependency runs explorer.py -> explorer_tools -> 
 """
 import re
 import time
+from job_scraper import config
 from job_scraper.generate.netutils import body_view, lean_html, query_html, blocked_reason
 
 
@@ -136,10 +137,13 @@ def _dismiss_overlay(page):
 
 def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
     def entry_view(e, i):
-        return {"index": i, "method": e["method"], "url": e["url"][:120],
-                "ct": e["content_type"].split(";")[0], "status": e["status"],
-                "size": e["size"], "array": e["has_array"],
-                "anchors": e["anchor_count"], "has_body": bool(e["post_data"])}
+        v = {"index": i, "method": e["method"], "url": e["url"][:120],
+             "ct": e["content_type"].split(";")[0], "status": e["status"],
+             "size": e["size"], "array": e["has_array"],
+             "anchors": e["anchor_count"], "has_body": bool(e["post_data"])}
+        if e.get("hint"):  # e.g. a kept JS chunk flagged at the gate with its job-array count
+            v["hint"] = e["hint"]
+        return v
 
     def _since(start):
         # attribute by request START (seq), not capture order: a slow XHR dispatched by THIS action
@@ -592,13 +596,14 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
                 "find_in_responses": find_in_responses}
 
     def fn(name, desc, props, req):
-        props = {**props, "reason": {"type": "string",
-                 "description": "First-person narration of what you observe now and "
-                 "what you are about to do, e.g. 'Looks like the home page, looking "
-                 "for a careers link'."}}
+        if config.SHOW_REASONING:  # dev-only narration arg (gated like the generator; off = zero cost)
+            props = {**props, "reason": {"type": "string",
+                     "description": "First-person narration of what you observe now and "
+                     "what you are about to do, e.g. 'Looks like the home page, looking "
+                     "for a careers link'."}}
+            req = req + ["reason"]
         return {"type": "function", "name": name, "description": desc,
-                "parameters": {"type": "object", "properties": props,
-                               "required": req + ["reason"]}}
+                "parameters": {"type": "object", "properties": props, "required": req}}
 
     tools = [
         fn("goto", "Navigate to a URL and get the page back as TRIMMED HTML — scripts/"

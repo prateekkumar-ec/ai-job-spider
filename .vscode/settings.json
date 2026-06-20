@@ -1,3 +1,4 @@
 {
-    "python.defaultInterpreterPath": "${workspaceFolder}/job-scraper/.venv/bin/python"
+    "python.defaultInterpreterPath": "${workspaceFolder}/job-scraper/.venv/bin/python",
+    "python-envs.defaultEnvManager": "ms-python.python:venv"
 }
