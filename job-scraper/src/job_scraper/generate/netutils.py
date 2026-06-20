@@ -189,21 +189,85 @@ def extract_js_array(js):
 
 JS_DATA_TOKENS = ("description", "responsibilities", "qualification", "requirements",
                   "department", "employment", "salary", "posted", "apply", "location")
-JS_DATA_MIN_HITS = 3   # distinct tokens that must appear INSIDE the array to call it job data
+JS_DATA_MIN_AVG_KEYS = 2   # avg job-specific KEYS per object an array must average to be job data
 
 
-def js_data_array(js):
-    # the largest array-of-objects literal IF it looks like a JOB DATASET: the data tokens must
-    # appear INSIDE the array. framework/vendor bundles also carry module/config arrays and mention
-    # words like "location" somewhere in 200KB of code — but those words are NOT inside the array.
-    # checking the array (not the whole file) separates a real dataset from a bundle. None if not.
-    arr = extract_js_array(js)
-    if not arr:
-        return None
-    low = arr.lower()
-    if sum(1 for t in JS_DATA_TOKENS if t in low) < JS_DATA_MIN_HITS:
-        return None
-    return arr
+def iter_js_arrays(js):
+    # yield EVERY [{...}] array-of-objects literal, in order. extract_js_array returns only the
+    # LARGEST; but in a real bundle the job dataset is rarely the biggest array (a US-states map or a
+    # legal corpus usually is), so the detector below must look at all of them.
+    i = 0
+    while True:
+        start = js.find("[{", i)
+        if start == -1:
+            return
+        end = _match_bracket(js, start)
+        if end == -1:
+            i = start + 1
+            continue
+        yield js[start:end + 1]
+        i = end + 1
+
+
+def _array_objects(arr):
+    # split an array literal into its TOP-LEVEL object literals (nested objects/arrays stay whole
+    # inside each), via the same quote-aware brace matcher used for arrays.
+    out, i = [], arr.find("{")
+    while i != -1:
+        end = _match_bracket(arr, i)
+        if end == -1:
+            break
+        out.append(arr[i:end + 1])
+        i = arr.find("{", end + 1)
+    return out
+
+
+def _job_key_hits(obj):
+    # how many distinct JS_DATA_TOKENS appear as an OBJECT KEY (`location:` / "location":) — KEYS,
+    # not words in free text. A job record carries these as fields; prose that merely MENTIONS
+    # "location"/"description" does not.
+    return sum(1 for t in JS_DATA_TOKENS
+               if re.search(r"""[,{\s"']""" + t + r"""["']?\s*:""", obj))
+
+
+def _lean_array(arr, keep=2, obj_cap=300):
+    # a lean view of one embedded array: its first `keep` objects (each clipped to obj_cap) then a
+    # "(+N more objects)" marker — same idea as lean_html's sibling-collapse. Shows the array's SHAPE
+    # (its keys) and how many rows it holds, without dumping a multi-KB dataset.
+    objs = _array_objects(arr)
+    if not objs:
+        return arr[:obj_cap]
+    head = [(o[:obj_cap] + "…" if len(o) > obj_cap else o) for o in objs[:keep]]
+    more = f", …(+{len(objs) - keep} more objects)" if len(objs) > keep else ""
+    return "[" + ", ".join(head) + more + "]"
+
+
+def job_data_array(js):
+    # find the embedded JOB DATASET. Scan ALL array literals and score each by the AVERAGE number of
+    # job-specific KEYS per object. Averaging-per-object is what makes this robust: a big, diverse
+    # array (a legal corpus, a changelog) that only MENTIONS job words across many entries averages
+    # ~1 and is rejected, while an array whose EVERY object carries job fields (description/location/
+    # department/…) averages high. Returns the best-scoring array at/above the threshold, else None.
+    best, best_avg = None, 0.0
+    for arr in iter_js_arrays(js):
+        objs = _array_objects(arr)
+        if not objs:
+            continue
+        avg = sum(_job_key_hits(o) for o in objs) / len(objs)
+        if avg >= JS_DATA_MIN_AVG_KEYS and avg > best_avg:
+            best, best_avg = arr, avg
+    return best
+
+
+def count_job_arrays(js):
+    # how many embedded arrays look like a job dataset (same per-object key test as job_data_array).
+    # used only to HINT the explorer how many job-like arrays a kept JS chunk carries.
+    n = 0
+    for arr in iter_js_arrays(js):
+        objs = _array_objects(arr)
+        if objs and sum(_job_key_hits(o) for o in objs) / len(objs) >= JS_DATA_MIN_AVG_KEYS:
+            n += 1
+    return n
 
 
 def body_view(body, ct):
@@ -217,10 +281,30 @@ def body_view(body, ct):
         except Exception:
             return {"format": "json?", "items_excerpt": body[:4000]}
         return {"format": "json", "items_excerpt": _trim_json(data)}
-    if "javascript" in (ct or ""):  # data-bearing JS chunk — surface the embedded array, not raw JS
-        arr = extract_js_array(body or "")
-        return {"format": "js_embedded_data" if arr else "js",
-                "items_excerpt": (arr or body or "")[:12000]}
+    if "javascript" in (ct or ""):  # data-bearing JS chunk: job_data_array already GATED it in; here
+        # we lay out EVERY embedded array for the LLM to pick the jobs one (no heuristic guess of
+        # which). Ranked most-job-like first so the real dataset is shown before any budget cut, and
+        # the true array_count is surfaced so a cut is never silent.
+        arrays = list(iter_js_arrays(body or ""))
+        if not arrays:
+            return {"format": "js", "items_excerpt": (body or "")[:12000]}
+        scored = []
+        for a in arrays:
+            objs = _array_objects(a)
+            avg = sum(_job_key_hits(o) for o in objs) / len(objs) if objs else 0
+            scored.append((avg, a))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        excerpts, used = [], 0
+        for _, a in scored:
+            if len(excerpts) >= 20 or used >= 11000:
+                break
+            ex = _lean_array(a)
+            excerpts.append(ex)
+            used += len(ex)
+        return {"format": "js_embedded_data", "array_count": len(arrays),
+                "shown": len(excerpts), "arrays_excerpt": excerpts,
+                "note": (f"This JS chunk embeds {len(arrays)} array(s); {len(excerpts)} shown, "
+                         "most job-like first. Pick the one that is the JOB LISTINGS and parse it.")}
     return {"format": "html", "items_excerpt": lean_html(body)}
 
 
