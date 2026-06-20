@@ -1,0 +1,36 @@
+==============================================================================
+ job-scraper — DEPLOY GUIDE
+==============================================================================
+
+LOCATIONS
+  Project : /home/ubuntu/ai-scrappers/job-scraper   (git checkout, PM2 cwd)
+  Venv    : /mnt/disk/pyvenv/ai_job_scraper         (data disk)
+  Cage    : docker image job-scraper-sandbox:latest (built from ./sandbox)
+  PM2     : JobScraper_Server | JobScraper_Onboard_Worker | JobScraper_Exec_Worker
+
+DEPLOY
+  cd /home/ubuntu/ai-scrappers/job-scraper
+  git pull origin main
+
+  # run only what applies:
+  UV_PROJECT_ENVIRONMENT=/mnt/disk/pyvenv/ai_job_scraper uv sync --frozen   # if deps changed
+  docker build -t job-scraper-sandbox:latest sandbox                        # if sandbox/ changed
+  pm2 restart ecosystem.config.js                                           # always
+
+  pm2 status                                         # verify all online
+
+WHAT NEEDS WHAT
+  app code (src/) changed   -> just pm2 restart   (venv is editable; pull is live)
+  sandbox/ changed          -> docker build, then pm2 restart   (cage bundles those files)
+  deps changed              -> uv sync --frozen, then pm2 restart
+
+NOTES
+  - Always pass UV_PROJECT_ENVIRONMENT=/mnt/disk/pyvenv/ai_job_scraper inline (do NOT export
+    it globally — other projects on this box would clash). Without it uv makes a stray ./.venv
+    on the root disk.
+  - Always use --frozen on the server (installs exactly uv.lock, never rewrites it). Plain
+    `uv sync` is for dev.
+  - .env is not in git; keep MONGO_URI on prod and SHOW_LLM_REASONING off.
+  - If onboard logs "browser not found":  uv run playwright install chromium
+  - After service/config changes:  pm2 save
+==============================================================================
