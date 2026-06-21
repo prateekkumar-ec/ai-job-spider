@@ -334,10 +334,33 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
         except Exception as e:
             return {"ok": False, "error": str(e)[:300]}
 
+    # Besides the window, scroll every SIZABLE scrollable element to its bottom. Many listings
+    # (PeopleSoft Fluid grids, infinite-scroll widgets) put the rows in their own overflow:auto
+    # container, so a plain window scroll never reaches the bottom of THAT element and its lazy-load
+    # postback never fires. We scroll every scrollable element rather than guess which holds the jobs
+    # — but SKIP tiny ones (clientHeight < 200px: filter/facet option lists, small dropdowns) so we
+    # don't churn unrelated widgets. The window scroll below is unchanged (no regression).
+    _SCROLL_ALL = """() => {
+        let n = 0;
+        for (const el of document.querySelectorAll('*')) {
+            const s = getComputedStyle(el);
+            if (/(auto|scroll)/.test(s.overflowY)
+                    && el.scrollHeight > el.clientHeight + 50
+                    && el.clientHeight >= 200) {   // skip tiny filter-option scrollers
+                el.scrollTop = el.scrollHeight; n++;
+            }
+        }
+        return n;
+    }"""
+
     def scroll(times=3):
         start = seq["n"]
         for _ in range(min(times, 6)):
-            page.mouse.wheel(0, 12000)
+            page.mouse.wheel(0, 12000)          # window scroll (unchanged)
+            try:
+                page.evaluate(_SCROLL_ALL)      # in-container lazy lists (grid/list with own scroll)
+            except Exception:
+                pass
             page.wait_for_timeout(1000)
         _settle()  # lazy-load XHRs can arrive after the scroll settles
         return {"ok": True, **_reqs(start)}
