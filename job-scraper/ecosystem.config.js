@@ -27,6 +27,10 @@ const logs = (name) => ({
 const common = {
   cwd: __dirname,
   interpreter: "none",   // run BIN directly; do NOT wrap it in node
+  // PM2 captures stdout through a PIPE (not a TTY), so Python block-buffers and logs arrive in
+  // big chunks. Force unbuffered so lines stream live. Must be a real env var (set before the
+  // interpreter starts) — .env/dotenv loads too late to change buffering.
+  env: { PYTHONUNBUFFERED: "1" },
   autorestart: true,
   max_restarts: 10,
   restart_delay: 5000,   // wait 5s between restarts so a crash-loop doesn't hammer the box
