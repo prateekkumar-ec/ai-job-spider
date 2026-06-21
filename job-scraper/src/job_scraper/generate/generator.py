@@ -576,10 +576,12 @@ def generate(rc, max_iters=20):
             messages.append({"type": "function_call", "call_id": tc.call_id,
                              "name": tc.name, "arguments": tc.arguments})
             args = json.loads(tc.arguments)
-            if config.SHOW_REASONING:  # print the cheap per-call narration (dev only)
+            if config.SHOW_REASONING:  # reasoning on (dev): step counter + the narration
                 _r = args.pop("reason", "")
-                if _r:
-                    print(f"\n\U0001f9e0 [generator {step}/{max_iters}] {_r}")
+                print(f"\n\U0001f9e0 [generator {step}/{max_iters}] {_r}" if _r
+                      else f"\n[generator {step}/{max_iters}]")
+            else:                      # reasoning off (prod): keep the step counter for monitoring
+                print(f"\n[generator {step}/{max_iters}]")
             if tc.name == "run_candidate":
                 print(f"   → run_candidate ({len(args.get('code') or '')} chars)")
                 res = run_scraper(args["code"], allow, max_pages=verify_pages)

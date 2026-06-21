@@ -370,8 +370,10 @@ def explore(url, max_steps=40):
                 args = json.loads(tc.arguments or "{}")
                 reason = args.pop("reason", "")
                 name = tc.name
-                if reason:
+                if reason:  # reasoning on (dev): step counter + the narration
                     print(f"\n\U0001f9e0 [explorer {step}/{max_steps}] {reason}")
+                else:       # reasoning off (prod): keep the step counter for monitoring
+                    print(f"\n[explorer {step}/{max_steps}]")
                 print(f"   → {_call_summary(name, args)}")
                 if name == "abort":  # last-resort bail: site is inaccessible (bot-wall, etc.)
                     cause = args.get("cause") or "site inaccessible"
