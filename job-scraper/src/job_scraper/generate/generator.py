@@ -12,11 +12,7 @@ MODEL = config.GENERATOR_MODEL
 
 CANONICAL = [
     "job_title", "job_id", "location",
-    "salary", "min_salary", "max_salary", "salary_payment_type",
-    "job_description", "job_posting_date",
-    "employment_type", "requirements", "skills_required", "qualification",
-    "experience_required", "benefits",
-    "responsibilities", "job_url",
+    "job_description", "job_url",
 ]
 
 SYSTEM = """You write a Python web scraper for ONE website, from recon already gathered for you.
@@ -180,11 +176,11 @@ PARSE — find the jobs field yourself from .items_excerpt; do NOT assume keys:
   items_excerpt — invent nothing.
 
 DETAIL — merge listing + detail (the norm, not the exception). The listing usually gives
-job_url, id, and some metadata (title, location, posted-date); the FULL record (description,
-requirements, salary…) usually lives ONLY on each job's own page. COMPARE the listing fields
-against detail.samples: if detail exposes canonical fields the listing lacks (the description
-almost always does), you MUST fetch each job's detail and merge into the same record. Skip
-detail ONLY if the listing already carries every needed field (e.g. a rich JSON listing API).
+job_url, id, title, and location; the FULL description usually lives ONLY on each job's own
+page. COMPARE the listing fields against detail.samples: if detail exposes canonical fields the
+listing lacks (the description almost always does), you MUST fetch each job's detail and merge
+into the same record. Skip detail ONLY if the listing already carries every needed field (e.g. a
+rich JSON listing API).
 - Derive each detail URL from a listing field (id/slug) so it MATCHES what recon visited: the
   page_url pattern when detail.data_source='page', the per-job network_call url pattern when
   'network_call'. Do NOT grab a listing field like apply_url/applyUrl pointing to an EXTERNAL
@@ -202,10 +198,19 @@ detail ONLY if the listing already carries every needed field (e.g. a rich JSON 
       detail-page selectors. (`json_ld` in detail.samples is that block already parsed FOR you as a
       preview — it is NOT a key on the live response; never write loads(response.text).get("json_ld").)
     * JSON: use response.json()/utility.loads(response.text) and read fields off it.
-- The DESCRIPTION must be the job's COMPLETE body. If the page splits it across multiple sections,
-  take the element that contains ALL of them (the whole content region), not a single section. When
-  in doubt, prefer the BROADER selection — pulling in a little extra surrounding detail is fine; a
-  partial/truncated description is NOT. Only avoid obvious page chrome (nav/header/footer/cookie).
+- The DESCRIPTION must be the job's COMPLETE body. The JD is frequently broken into several
+  labelled sections (Responsibilities, Requirements/Qualifications, Experience, Benefits/Perks,
+  What you'll do, About the role…), and these are all PART OF the description:
+    * In HTML: take the element that contains ALL of those sections (the whole content region),
+      not just one section.
+    * In JSON / JSON-LD: when the body is spread across SEPARATE fields (e.g. description,
+      requirements, responsibilities, qualifications, benefits, niceToHave…), FETCH each of those
+      fields and CONCATENATE them, in reading order, into the single job_description value (join
+      with blank lines so the sections stay readable). Do not emit them as separate keys — they
+      have no canonical key (see OUTPUT); the goal is one complete description, not many fields.
+  When in doubt, prefer the BROADER selection — pulling in a little extra surrounding detail is
+  fine; a partial/truncated description is NOT. Only avoid obvious page chrome
+  (nav/header/footer/cookie).
 - Yield per the CONTRACT: ONE batch per listing page (all that page's finished records
   together, after their detail fetches) — never per record. Batches of ~20 apply only when all
   jobs arrive in a single response.
@@ -221,12 +226,27 @@ COOKIES — a LAST RESORT (stale hardcoded cookies rot and force regeneration):
 OUTPUT — emit each record using ONLY these canonical keys:
 {fields}. job_url is the canonical URL of the job's public posting page. Do NOT invent or add any
 other key — fields not in this list are NOT stored, so don't spend effort scraping them. Leave a
-canonical key out/null if the site lacks it. EXCEPTION — location is OPTIONAL but HIGH PRIORITY:
-make a real effort to extract it (check both the listing and the detail page); a record without it
-is still saved, but treat a missing location as a last resort, not the default. location is often
-shown WITHOUT a "Location/Lieu" label — as a bare city, region, or address (commonly near the
-employer name or a map/"view on map" link) — so do NOT gate it on a label keyword; take the place
-text wherever it appears.
+canonical key out/null if the site lacks it.
+
+EXCEPTION — location is OPTIONAL but HIGH PRIORITY. It is the job's physical place of work — a
+city, region/state, or country (e.g. "Paris", "Austin, TX", "Bengaluru, India"). A real place is
+what matters most:
+- PREFER the actual place, and keep it EXACTLY as the page writes it — including any working-style
+  note attached to it. "London (Remote)", "Paris · Hybrid", "Austin, TX – On-site" are all good
+  locations: the city is there, so emit the whole string as-is. Do not reformat, expand,
+  abbreviate, or swap a town for a bigger nearby city.
+- A real place ALWAYS WINS over a working-style badge. Words like Remote, Hybrid, On-site,
+  Distributed (and scope words like Global, Worldwide, US Only) describe HOW someone works, not
+  WHERE — so never let one stand in as the location when the page also shows an actual city/region
+  for that job. ONLY when the page gives no real place at all and a working-style/scope word is the
+  only thing on offer, emit that word as the location (it is all there is).
+- Use the place THIS job states — never a different or guessed one. Do not carry a location over
+  from another job or a page default, and do not infer a city the page does not show. If a job
+  lists SEVERAL places, give each separated by " | " (e.g. "Austin, TX | Remote") so they do not
+  merge into one ambiguous string.
+- Look BEYOND a labelled "Location/Lieu" field. The place is often unlabelled — in the job title
+  ("Sales Manager – Austin"), a heading, near the team/department, by a map/"view on map" link, or
+  inside the description. Check there before concluding a job has no location.
 
 RESILIENCE (harden the FINAL version) — production runs forever and unattended, so one bad row
 or one bad page must NEVER sink the whole scrape. Real listings carry the occasional non-job row

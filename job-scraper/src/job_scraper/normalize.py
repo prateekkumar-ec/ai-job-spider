@@ -10,7 +10,7 @@ Required = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 
 
 class _Coerce(BaseModel):
-    # JSON APIs routinely return numbers where we expect strings (job_id=23132767, salary=120000).
+    # JSON APIs routinely return numbers where we expect strings (e.g. job_id=23132767).
     # coerce_numbers_to_str lets int/float/Decimal flow into our str fields instead of dropping the
     # whole record on a type error. (Required title/description still must be present + non-empty.)
     model_config = ConfigDict(coerce_numbers_to_str=True)
@@ -20,28 +20,19 @@ class Location(_Coerce):
     name: Optional[str] = None
 
 
-class Salary(_Coerce):
-    value: Optional[str] = None
-    min: Optional[str] = None
-    max: Optional[str] = None
-    unit: Optional[str] = None
-
-
 class JobContent(_Coerce):
+    # The consumer (Getro) reads ONLY these four: title, job_url, location.name, description.
+    # job_id is kept because it is part of the job_ref dedup hash and synthetic-url uniqueness
+    # (it is never exposed to the consumer). Everything the scraper used to split out separately
+    # (salary, posted_date, employment_type, requirements, qualification, experience, skills,
+    # responsibilities, benefits) was never consumed — and the JD sub-sections (requirements/
+    # responsibilities/benefits/qualifications) belong INSIDE description, so extracting them
+    # separately only produced a truncated description. They are no longer stored.
     title: Required                 # must be present + non-empty, else the record is dropped
     job_id: Optional[str] = None
     job_url: Optional[str] = None   # the single, canonical URL of the job's posting page
     description: Required           # must be present + non-empty, else the record is dropped
-    posted_date: Optional[str] = None
-    employment_type: Optional[str] = None
     location: Location = Location()
-    salary: Salary = Salary()
-    requirements: Optional[Any] = None
-    qualification: Optional[str] = None
-    experience: Optional[str] = None
-    skills: Optional[Any] = None
-    responsibilities: Optional[Any] = None
-    benefits: Optional[Any] = None
 
 
 class Job(_Coerce):
@@ -54,11 +45,7 @@ class Job(_Coerce):
 
 CANONICAL_KEYS = {
     "job_title", "job_id", "location",
-    "salary", "min_salary", "max_salary", "salary_payment_type",
-    "job_description", "job_posting_date",
-    "employment_type", "requirements", "skills_required", "qualification",
-    "experience_required", "benefits",
-    "responsibilities", "job_url",
+    "job_description", "job_url",
 }
 
 
@@ -87,7 +74,7 @@ def _is_empty(v):
 
 def _compact(v):
     # recursively drop empty fields so stored docs stay lean — no null/{}/[] padding. a nested
-    # object that prunes to nothing (e.g. an all-null salary) is removed entirely; one that keeps
+    # object that prunes to nothing (e.g. an all-null location) is removed entirely; one that keeps
     # any real value (e.g. location with just a name) stays.
     if isinstance(v, dict):
         return {k: c for k, val in v.items() if not _is_empty(c := _compact(val))}
@@ -143,17 +130,7 @@ def to_job(row, cpc_id, dup_urls=frozenset(), seed_url=None):
         job_id=g("job_id"),
         job_url=job_url,
         description=g("job_description"),
-        posted_date=g("job_posting_date"),
-        employment_type=g("employment_type"),
         location=Location(name=g("location")),
-        salary=Salary(value=g("salary"), min=g("min_salary"),
-                      max=g("max_salary"), unit=g("salary_payment_type")),
-        requirements=g("requirements"),
-        qualification=g("qualification"),
-        experience=g("experience_required"),
-        skills=g("skills_required"),
-        responsibilities=g("responsibilities"),
-        benefits=g("benefits"),
     )
     job = Job(job_ref=job_ref, cpc_id=cpc_id, job=content,
               job_url_synthetic=synthetic or None, raw=row)
