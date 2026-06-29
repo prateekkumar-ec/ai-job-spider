@@ -350,11 +350,15 @@ def latest_finished_run(cpc_id):
     # The newest run that has actually FINISHED (so /jobs never switches to a half-saved, still-
     # running run). Keeps started_at — the lower bound for "jobs saved by this run" (every save in
     # a run is stamped updated_at > the run's started_at) — and finished_at, for the freshness check.
-    return _exec_stats().find_one(
+    # _id is stringified to `id` so the doc is JSON-serializable when returned in the /jobs response.
+    doc = _exec_stats().find_one(
         {"cpc_id": cpc_id, "finished_at": {"$ne": None}},
         {"_id": 1, "started_at": 1, "finished_at": 1, "status": 1, "scraped": 1},
         sort=[("started_at", -1)],
     )
+    if doc and "_id" in doc:
+        doc["id"] = str(doc.pop("_id"))
+    return doc
 
 
 _jobs_indexed = False
