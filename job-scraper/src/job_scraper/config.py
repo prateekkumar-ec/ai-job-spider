@@ -69,6 +69,11 @@ SUCCESS_THRESHOLD = _float("SUCCESS_THRESHOLD", 0.8)
 IDLE_TIMEOUT = _int("IDLE_TIMEOUT", 300)
 HARD_CAP = _int("HARD_CAP", 1800)
 
+# /jobs only serves a cpc's jobs if its latest run finished within this window — otherwise the cpc
+# has stopped executing and we return 0 (stale). 48h, not 24h: runs are once/UTC-day and the gap
+# drifts past 24h, so 48h tolerates one late/missed day while still flagging a genuinely dead cpc.
+JOBS_FRESHNESS_HOURS = _int("JOBS_FRESHNESS_HOURS", 48)
+
 # --- Onboard worker (queue drainer) ---
 ONBOARD_INTERVAL = _int("ONBOARD_INTERVAL", 30)    # seconds to wait when the queue is empty
 

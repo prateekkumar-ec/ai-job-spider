@@ -13,6 +13,7 @@ harmless — the loop simply resumes picking up whatever is still queued. (So th
 need Playwright/Docker; only the worker box does.)
 """
 from urllib.parse import urlparse
+from datetime import datetime, timezone, timedelta
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, field_validator
@@ -119,24 +120,51 @@ def jobs(cpc_id: str, url: str, limit: int = 50, page: int = 0):
     if resp["status"] != "success":
         return resp                          # queued | running | failed → just the status block
 
-    # SUCCESS → attach the verify sample, run stats, and a page of jobs.
+    # SUCCESS → serve ONLY the latest run's jobs, and only if that run is recent.
+    # We scope to the latest FINISHED run (never a half-saved in-progress one) and return the jobs it
+    # saw — every save stamps updated_at, so jobs the run re-saw have updated_at >= its started_at,
+    # while jobs that dropped off the page keep an older updated_at and fall out. If the latest run is
+    # older than JOBS_FRESHNESS_HOURS the cpc has stopped executing → serve 0 (don't ship stale jobs).
     limit = max(1, min(limit, MAX_LIMIT))    # clamp so a client can't ask for everything at once
     page = max(0, page)                      # 0-indexed page number
-    total = store.jobs_count(cpc_id)
-    items = store.jobs_page(cpc_id, limit, page * limit)
+    latest = store.latest_finished_run(cpc_id)
+    now = datetime.now(timezone.utc)
+    fresh_cutoff = now - timedelta(hours=config.JOBS_FRESHNESS_HOURS)
+
+    if not latest:                           # onboarded ok, but the executor hasn't run it yet
+        resp["message"] = ("Onboarding succeeded, but no jobs have been scraped yet — the executor "
+                           "may not have run this cpc yet. Check back shortly.")
+        if page == 0:
+            resp["job_sample"] = (art or {}).get("sample_job")
+        resp.update({"total": 0, "count": 0, "limit": limit, "page": page,
+                     "total_pages": 0, "has_more": False, "jobs": []})
+        return resp
+
+    finished_at = latest.get("finished_at")
+    if not finished_at or finished_at < fresh_cutoff:
+        # latest run is stale → the cpc has stopped running; do not serve its (now stale) jobs
+        resp["message"] = (f"No recent run — the cpc's latest run finished "
+                           f"{('at ' + finished_at.isoformat()) if finished_at else 'unknown'}, "
+                           f"older than {config.JOBS_FRESHNESS_HOURS}h. Returning no jobs.")
+        if page == 0:
+            resp["stats"] = latest
+        resp.update({"total": 0, "count": 0, "limit": limit, "page": page,
+                     "total_pages": 0, "has_more": False, "jobs": [], "stale": True})
+        return resp
+
+    since = latest.get("started_at")         # lower bound: jobs saved by THIS (latest) run
+    total = store.jobs_count(cpc_id, since=since)
+    items = store.jobs_page(cpc_id, limit, page * limit, since=since)
     total_pages = (total + limit - 1) // limit if total else 0
     has_more = (page + 1) < total_pages
     resp["message"] = (f"{total} job(s) available." if total else
-                       "Onboarding succeeded, but no jobs have been scraped yet — the executor may "
-                       "not have run this cpc yet. Check back shortly.")
+                       "The latest run scraped no jobs for this cpc.")
     if page == 0:                            # page 0 only
-        if total == 0:                       # no real jobs yet → show the verify sample as a preview
+        if total == 0:                       # latest run had 0 jobs → show the verify sample preview
             resp["job_sample"] = (art or {}).get("sample_job")
-        latest = store.latest_run(cpc_id)
-        if latest:                           # only if the executor has actually run this cpc
-            resp["stats"] = latest           # the latest run is enough
+        resp["stats"] = latest               # the latest run is enough
     resp.update({
-        "total": total,                      # total jobs stored for this cpc
+        "total": total,                      # jobs from the latest run for this cpc
         "count": len(items),                 # jobs in THIS page
         "limit": limit,                      # page size
         "page": page,                        # current page (0-indexed)
