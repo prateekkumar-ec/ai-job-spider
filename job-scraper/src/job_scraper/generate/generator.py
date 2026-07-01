@@ -215,13 +215,23 @@ rich JSON listing API).
   together, after their detail fetches) — never per record. Batches of ~20 apply only when all
   jobs arrive in a single response.
 
-COOKIES — a LAST RESORT (stale hardcoded cookies rot and force regeneration):
+COOKIES, TOKENS & NONCES — a LAST RESORT (stale hardcoded credentials rot and force regeneration):
 - FIRST try with NO cookies — just the recon headers and exact body/params. Most endpoints work.
 - If blocked, prime a FRESH session on ONE reused web=Web(): GET the page that sets cookies (the
   listing/search page), THEN call the data endpoint on the SAME web (it carries them
   automatically). A 200 returning ZERO results — not an error — COUNTS as blocked when recon
   captured a session cookie; prime before concluding "no jobs".
-- Still blocked: try Web(impersonate="chrome"). NEVER hardcode recon cookie values (stale).
+- Still blocked: try Web(impersonate="chrome").
+- The same rule applies to any SESSION- or TIME-BOUND credential recon happened to capture, not just
+  cookies: auth tokens / bearer JWTs (an `authorization:` header/param), CSRF/anti-replay nonces (in
+  a body or query), and API/access tokens embedded in the endpoint URL. If a header/param/URL segment
+  looks random/opaque (base64/hex, or a JWT with an embedded expiry) rather than a stable public id,
+  it likely rotates — a replayed value returns 401/403 or an empty 200 (which COUNTS as blocked), so
+  do NOT hardcode it. Instead extract the CURRENT value at runtime from the priming GET (let cookies/
+  tokens be set by that request, or read the nonce/token from the page HTML/inline JS), then use it in
+  the call. A stable, public, non-expiring identifier (e.g. a numeric company/board id) is fine to hardcode.
+- Likewise do NOT hardcode a captured HTML/JSON SNAPSHOT of the page as a fallback — it goes stale the
+  same way. If the live fetch is blocked, prime/impersonate and refetch; never parse a baked-in copy.
 
 OUTPUT — emit each record using ONLY these canonical keys:
 {fields}. job_url is the canonical URL of the job's public posting page. Do NOT invent or add any
