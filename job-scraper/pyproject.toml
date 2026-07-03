@@ -17,6 +17,7 @@ dependencies = [
     "lxml>=5.2",
     "fastapi>=0.110",
     "uvicorn>=0.29",
+    "parsel>=1.11.0",
 ]
 
 [project.scripts]
