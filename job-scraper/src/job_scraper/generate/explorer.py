@@ -1,9 +1,12 @@
+import os
 import re
 import json
+import contextlib
 from collections import Counter
 from urllib.parse import urlparse
 from openai import OpenAI
 from playwright.sync_api import sync_playwright
+from pyvirtualdisplay import Display   # virtual X display so a HEADED browser runs on a screenless server (Xvfb)
 from job_scraper import config
 from job_scraper.usage import accumulate_token_details
 from job_scraper.generate.netutils import (KEEP_CT, junk, find_array, useful_cookies,
@@ -261,6 +264,17 @@ def _elide_context(messages):
             messages[i]["output"] = tag + " [earlier payload elided]"
 
 
+def _display_ctx(headless):
+    """A HEADED browser gets the explorer past client-rendered/anti-bot sites a headless browser
+    mis-reads (verified on Notion: headless keeps mis-choosing data_source=page, while headed
+    reliably picks the captured API). A server has no X screen, so start a virtual one (Xvfb) when
+    we're headed and no real DISPLAY exists. No-op when headless, or when a real DISPLAY is already
+    present (local dev). Set HEADLESS=0 to run headed. Needs the `xvfb` system package."""
+    if headless or os.environ.get("DISPLAY"):
+        return contextlib.nullcontext()
+    return Display(size=(1366, 768))
+
+
 def explore(url, max_steps=40):
     headless = config.HEADLESS
     slow_mo = config.SLOWMO
@@ -271,7 +285,7 @@ def explore(url, max_steps=40):
     req_seq = {}        # request -> seq it was DISPATCHED at; also the live IN-FLIGHT set (a request
     #                     stays in here from start until requestfinished/failed), so len(req_seq) is
     #                     the in-flight count _settle waits on — no separate counter needed.
-    with sync_playwright() as p:
+    with _display_ctx(headless), sync_playwright() as p:
         browser = p.chromium.launch(headless=headless, slow_mo=slow_mo)
         ctx = browser.new_context()
         page = ctx.new_page()

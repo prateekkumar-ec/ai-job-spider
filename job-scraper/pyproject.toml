@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "openai>=1.40",
     "playwright>=1.45",
+    "pyvirtualdisplay>=3.0",   # virtual X display (Xvfb) for headed browser on screenless servers
     "pymongo>=4.8",
     "pydantic>=2.7",
     "python-dotenv>=1.0",
