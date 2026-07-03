@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import json
 import contextlib
 from collections import Counter
@@ -270,7 +271,10 @@ def _display_ctx(headless):
     reliably picks the captured API). A server has no X screen, so start a virtual one (Xvfb) when
     we're headed and no real DISPLAY exists. No-op when headless, or when a real DISPLAY is already
     present (local dev). Set HEADLESS=0 to run headed. Needs the `xvfb` system package."""
-    if headless or os.environ.get("DISPLAY"):
+    # Xvfb is a Linux-only virtual X server. On macOS/Windows a headed browser uses the native
+    # window server directly (no Xvfb), and if a real X DISPLAY already exists we use that. So only
+    # spin up a virtual display when we're headed, on Linux, with no display available.
+    if headless or not sys.platform.startswith("linux") or os.environ.get("DISPLAY"):
         return contextlib.nullcontext()
     return Display(size=(1366, 768))
 
@@ -364,7 +368,7 @@ def explore(url, max_steps=40):
             _elide_context(messages)
             resp = client.responses.create(
                 model=MODEL, input=messages, tools=tools,
-                parallel_tool_calls=False,  # one action per turn: act -> observe -> react
+                parallel_tool_calls=False,
                 reasoning={"effort": config.REASONING_EFFORT})
             u = getattr(resp, "usage", None)
             if u:

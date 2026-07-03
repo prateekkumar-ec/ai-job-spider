@@ -591,7 +591,20 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
                 return {"index": index, "error": "this response is pure JSON — CSS selectors "
                         "do NOT apply. Read its structure from inspect_request (items_excerpt "
                         "shows the array field). A JSON listing needs no items_selector."}
-            return query_html(body, e["content_type"], selector, limit, index)
+            out = query_html(body, e["content_type"], selector, limit, index)
+            # 0 matches in this raw HTML while data-bearing JSON calls WERE captured: the real data
+            # may be coming from those captured APIs rather than the page source. Nudge (not force)
+            # the model to treat them as evidence — a generic tool hint, no assumptions about what's
+            # being searched. Only when such calls exist; else a 0 is just a wrong selector.
+            if out.get("count") == 0:
+                api_idx = [i for i, c in enumerate(captured)
+                           if "json" in (c.get("content_type") or "") and (c.get("response") or "")]
+                if api_idx:
+                    out["hint"] = (f"0 matches in this raw HTML. The real data may be coming from "
+                                   f"captured APIs ({api_idx[:5]}) — you can use them as evidence. "
+                                   "Use inspect_request / find_in_responses to check those responses "
+                                   "and, if the data is there, treat it as data_source=network_call.")
+            return out
         try:
             r = page.evaluate(query_js, {"selector": selector, "limit": limit})
             if isinstance(r, dict) and "error" not in r:
