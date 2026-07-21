@@ -346,6 +346,21 @@ def latest_run(cpc_id):
     return next(iter(runs(cpc_id, 1)), None)
 
 
+def latest_finished_run(cpc_id):
+    # The newest run that has actually FINISHED (so /jobs never switches to a half-saved, still-
+    # running run). Keeps started_at — the lower bound for "jobs saved by this run" (every save in
+    # a run is stamped updated_at > the run's started_at) — and finished_at, for the freshness check.
+    # _id is stringified to `id` so the doc is JSON-serializable when returned in the /jobs response.
+    doc = _exec_stats().find_one(
+        {"cpc_id": cpc_id, "finished_at": {"$ne": None}},
+        {"_id": 1, "started_at": 1, "finished_at": 1, "status": 1, "scraped": 1},
+        sort=[("started_at", -1)],
+    )
+    if doc and "_id" in doc:
+        doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
 _jobs_indexed = False
 
 
@@ -377,15 +392,27 @@ def save_records(records):
     return res.upserted_count + res.modified_count
 
 
-def jobs_count(cpc_id):
-    return _jobs().count_documents({"cpc_id": cpc_id})
+def _jobs_filter(cpc_id, since=None):
+    # Jobs for this cpc, optionally restricted to those SAVED IN THE LATEST RUN: every save stamps
+    # updated_at, so jobs the latest run re-saw have updated_at >= that run's started_at, while jobs
+    # that dropped off the page keep an older updated_at and are excluded. `since` = the run's
+    # started_at (from latest_finished_run); None means "no run filter" (all jobs for the cpc).
+    f = {"cpc_id": cpc_id}
+    if since is not None:
+        f["updated_at"] = {"$gte": since}
+    return f
 
 
-def jobs_page(cpc_id, limit=50, offset=0):
+def jobs_count(cpc_id, since=None):
+    return _jobs().count_documents(_jobs_filter(cpc_id, since))
+
+
+def jobs_page(cpc_id, limit=50, offset=0, since=None):
     # Offset pagination: skip `offset` then return up to `limit` jobs for this cpc_id, ordered by
     # _id (stable, indexed). `raw` (the unprocessed scraped row) is excluded to keep the payload
-    # lean. has_more / next_offset are derived by the caller from jobs_count.
-    docs = list(_jobs().find({"cpc_id": cpc_id}, {"raw": 0})
+    # lean. has_more / next_offset are derived by the caller from jobs_count. `since` scopes to the
+    # latest run's jobs (see _jobs_filter).
+    docs = list(_jobs().find(_jobs_filter(cpc_id, since), {"raw": 0})
                 .sort("_id", 1).skip(max(0, offset)).limit(limit))
     for d in docs:
         d["id"] = str(d.pop("_id"))         # expose _id as a string `id`

@@ -84,14 +84,16 @@ def _compact(v):
 
 
 _SLUG = re.compile(r"[^a-z0-9]+")
+# document urls the consumer (Getro JobUrlCurator) rejects — mirror its patterns so we agree.
+_DOC_URL = re.compile(r"\.pdf\??|\.docx?\??", re.I)
 
 
 def url_needs_fix(job_url, dup_urls):
     # THE judge: a job_url only needs handling when it carries no per-job identity — it is missing,
     # or it repeats elsewhere in the SAME batch (e.g. a single-page site where every job points at
-    # the one listing URL, so the consumer sees them all as duplicates). A url that is unique within
-    # the batch is a real per-job link — leave it exactly as scraped.
-    return (not job_url) or (job_url in dup_urls)
+    # the one listing URL, so the consumer sees them all as duplicates), or it is a document
+    # (.pdf/.doc/.docx) url the consumer discards. A unique, real per-job HTML link is left as scraped.
+    return (not job_url) or (job_url in dup_urls) or bool(_DOC_URL.search(job_url))
 
 
 def _unique_url(job_url, seed_url, job_id, title, location):
@@ -99,7 +101,9 @@ def _unique_url(job_url, seed_url, job_id, title, location):
     # row had none) + a "#fragment". Fragments are never sent to the server, so it can't redirect or
     # 404 — the listing page still loads. The fragment is deterministic (title slug + a short
     # identity hash), so re-scrapes produce the SAME url (stable dedup) and same-title jobs differ.
-    base = (job_url or seed_url or "").split("#")[0].rstrip("/")
+    # never anchor on a document url (consumer rejects it) — use the seed/listing HTML page instead.
+    anchor = seed_url if (job_url and _DOC_URL.search(job_url)) else (job_url or seed_url)
+    base = (anchor or "").split("#")[0].rstrip("/")
     if not base:
         return job_url  # no page to anchor on — can't build one, leave as-is
     slug = _SLUG.sub("-", (title or "").lower()).strip("-")[:60]
