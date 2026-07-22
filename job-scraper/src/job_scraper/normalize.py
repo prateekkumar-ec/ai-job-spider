@@ -67,6 +67,65 @@ def _clean(v):
     return v
 
 
+# --- description-only HTML sanitizer ---------------------------------------------------------------
+# The description is the one field the consumer (Getro) renders as HTML, so it keeps its source
+# formatting rather than being flattened to text like _clean. Sanitizing is a DENY-LIST: delete only
+# dangerous / non-content subtrees (scripts, styling, media, forms, page chrome) and strip on*
+# event-handler attributes; every other tag and attribute is preserved as-is, so lists, paragraphs,
+# headings, tables, and spans all survive. A non-HTML value (a plain-text API description) is just
+# whitespace-normalized. Hand-rolled over lxml.html (a dependency); lxml.html.clean is a separate pkg.
+# subtrees deleted ENTIRELY (with their content) — scripts, styling, media, forms, page chrome.
+_DESC_KILL_TAGS = ("script", "style", "iframe", "svg", "img", "form", "nav", "header", "footer",
+                   "noscript", "input", "button", "select", "textarea", "picture", "source",
+                   "video", "audio", "canvas", "template", "link", "meta", "object", "embed")
+
+
+def _clean_html(v):
+    # Return the description's HTML with only dangerous bits removed (formatting preserved), or
+    # normalized plain text if the value isn't HTML. Never raises — falls back to tag-stripped text.
+    if not isinstance(v, str):
+        return v
+    if "<" not in v or ">" not in v:              # plain text (e.g. a JSON API description)
+        return _WS.sub(" ", v).strip()
+    from lxml import html as _lh
+    from lxml.etree import strip_elements
+    try:
+        frag = _lh.fragment_fromstring(v, create_parent="div")   # wrap so mixed/multi-root html parses
+    except Exception:
+        try:
+            frag = _lh.fromstring(v)
+        except Exception:                          # unparseable — degrade to plain text, don't crash
+            return _WS.sub(" ", re.sub(r"<[^>]+>", " ", v)).strip()
+    strip_elements(frag, *_DESC_KILL_TAGS, with_tail=False)       # delete dangerous/chrome subtrees
+    for el in list(frag.iter()):
+        if el is frag:
+            continue
+        if not isinstance(el.tag, str):            # comments / processing instructions
+            el.drop_tree()
+            continue
+        for name in list(el.attrib):               # keep every tag & attr; drop only on* handlers
+            if name.lower().startswith("on"):
+                del el.attrib[name]
+    inner = frag.text or ""                        # serialize the wrapper's INNER html
+    for child in frag:
+        inner += _lh.tostring(child, encoding="unicode")
+    return _WS.sub(" ", inner).strip()
+
+
+def _has_text(html):
+    # True if the (sanitized) html has any real visible text — used to keep the drop-invariant: an
+    # HTML-only / app-shell description with no text must still count as empty and drop the row.
+    if not isinstance(html, str) or not html.strip():
+        return False
+    if "<" not in html:
+        return bool(html.strip())
+    try:
+        from lxml import html as _lh
+        return bool(_lh.fromstring(html).text_content().strip())
+    except Exception:
+        return bool(re.sub(r"<[^>]+>", "", html).strip())
+
+
 def _is_empty(v):
     # "no value" for storage purposes: null, blank string, or a container that pruned to nothing
     return v is None or v == "" or v == {} or v == []
@@ -115,8 +174,14 @@ def _unique_url(job_url, seed_url, job_id, title, location):
 def to_job(row, cpc_id, dup_urls=frozenset(), seed_url=None):
     # sanitize the canonical values we store; raw (below) keeps the ORIGINAL untouched row so we
     # always know exactly what the scraper retrieved. cleaning runs BEFORE the required check, so a
-    # description that is only HTML/whitespace collapses to "" and the row is correctly dropped.
-    g = {k: _clean(v) for k, v in row.items() if k in CANONICAL_KEYS}.get
+    # description with no real text collapses to "" and the row is correctly dropped.
+    # NOTE: every field is flattened to plain text by _clean EXCEPT job_description — the consumer
+    # (Getro) renders it as HTML, so it is sanitized-but-STRUCTURED by _clean_html (FPE-8962).
+    g = {k: _clean(v) for k, v in row.items()
+         if k in CANONICAL_KEYS and k != "job_description"}.get
+    description = _clean_html(row.get("job_description"))
+    if not _has_text(description):                 # HTML-only / empty -> treat as absent, drop the row
+        description = ""
 
     # job_ref is THE dedup key, namespaced on the CPC id (two cpc_ids may scrape the SAME seed_url,
     # so their jobs must stay distinct). basis = the job's stable identity fields, built from the
@@ -133,7 +198,7 @@ def to_job(row, cpc_id, dup_urls=frozenset(), seed_url=None):
         title=g("job_title"),
         job_id=g("job_id"),
         job_url=job_url,
-        description=g("job_description"),
+        description=description,
         location=Location(name=g("location")),
     )
     job = Job(job_ref=job_ref, cpc_id=cpc_id, job=content,
