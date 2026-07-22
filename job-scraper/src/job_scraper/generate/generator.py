@@ -118,6 +118,8 @@ HELPERS — the `utility` toolkit (call each as utility.<name>):
 - enc(value): percent-encode ONE URL path piece built from scraped data, so a '/'/space/'&' in it
   can't corrupt the path and silently fetch the WRONG page (a frequent cause of missing
   descriptions). Wrap each data-derived path piece; NEVER build it with a bare f-string.
+- inner_html(el): return an element's inner HTML (tags kept) — use it for job_description from an
+  HTML page so bullets/paragraphs/headings survive. NEVER use .text_content()/.get_text() there.
 
 REPLAY (data_source "network_call") — the captured network_call IS the request that works;
 reproduce it COMPLETELY:
@@ -198,19 +200,14 @@ rich JSON listing API).
       detail-page selectors. (`json_ld` in detail.samples is that block already parsed FOR you as a
       preview — it is NOT a key on the live response; never write loads(response.text).get("json_ld").)
     * JSON: use response.json()/utility.loads(response.text) and read fields off it.
-- The DESCRIPTION must be the job's COMPLETE body. The JD is frequently broken into several
-  labelled sections (Responsibilities, Requirements/Qualifications, Experience, Benefits/Perks,
-  What you'll do, About the role…), and these are all PART OF the description:
-    * In HTML: take the element that contains ALL of those sections (the whole content region),
-      not just one section.
-    * In JSON / JSON-LD: when the body is spread across SEPARATE fields (e.g. description,
-      requirements, responsibilities, qualifications, benefits, niceToHave…), FETCH each of those
-      fields and CONCATENATE them, in reading order, into the single job_description value (join
-      with blank lines so the sections stay readable). Do not emit them as separate keys — they
-      have no canonical key (see OUTPUT); the goal is one complete description, not many fields.
-  When in doubt, prefer the BROADER selection — pulling in a little extra surrounding detail is
-  fine; a partial/truncated description is NOT. Only avoid obvious page chrome
-  (nav/header/footer/cookie).
+- job_description is the job's COMPLETE body (all its sections: responsibilities, requirements,
+  benefits, etc.), and it is KEPT AS HTML so its formatting renders downstream:
+    * HTML page: find the element wrapping the whole content region and emit utility.inner_html(el)
+      — keep the tags. Do NOT use .text_content()/.get_text(). Only exclude page chrome
+      (nav/header/footer/cookie).
+    * JSON / JSON-LD: use the field's value AS-IS (its `description` is usually already HTML). If the
+      body is split across fields (description, requirements, responsibilities, benefits…), join them
+      in reading order into one string.
 - Yield per the CONTRACT: ONE batch per listing page (all that page's finished records
   together, after their detail fetches) — never per record. Batches of ~20 apply only when all
   jobs arrive in a single response.
