@@ -1,6 +1,7 @@
 import json
 import re
 from urllib.parse import quote, urlencode
+from lxml import html as _lh
 
 # JSONP padding: an optional /**/ comment then callbackName( ... ). Specific enough that plain
 # JSON/JSON-LD (which starts with { or [) never matches.
@@ -37,6 +38,16 @@ def enc(value):
     # Encoding MUST happen here at construction: once the URL is a string, a data '/' is
     # indistinguishable from a path separator and nothing downstream (hitweb) can fix it.
     return quote(str(value), safe="")
+
+
+def inner_html(el):
+    # Serialize an element's INNER HTML (children + text) so the description keeps its formatting.
+    # Accepts an lxml element or a parsel Selector. Storage sanitizes the markup later.
+    node = getattr(el, "root", el)  # parsel Selector -> its underlying lxml node
+    out = node.text or ""
+    for child in node:
+        out += _lh.tostring(child, encoding="unicode")
+    return out.strip()
 
 
 def _ld_blocks(html):
