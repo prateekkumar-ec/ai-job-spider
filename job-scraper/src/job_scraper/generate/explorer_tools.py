@@ -472,32 +472,56 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
         .map(e=>({level:+e.tagName[1], text:(e.innerText||'').trim().slice(0,100)}))
         .filter(h=>h.text);
       document.querySelectorAll('[data-ok-ref]').forEach(e=>e.removeAttribute('data-ok-ref'));
-      // group by role + PARENT container (the parent lives in the DOM, not the output): a run of
-      // >5 identical siblings (e.g. 100+ filter-facet checkboxes) is collapsed to the first 5 +
-      // a count, so it can't starve the budget. Heterogeneous controls and groups of <=5 (where
-      // pagination could hide) are kept in FULL. Parent keeps job links (results) and page
-      // buttons (pagination) in separate groups, so pagination is never trimmed by accident.
+      // Group by role + PARENT container. A run of >5 identical siblings (job links, 100+ facets) is
+      // collapsed so it can't starve the budget — but instead of a blind "first 5 + N more" (which
+      // silently BURIES a pager/odd link sitting among the group, e.g. "View Next 50 >>" among 50 job
+      // links), we emit: first 5 + up to 5 ODDS (the group members whose href/text SHAPE is a minority
+      // vs the dominant pattern) + the "+N more" marker + last 5. ~+10 elements per big group, and the
+      // anomalies (pagers, "Back to Search", "Load More") surface generically — no pager-specific rule.
       const sig = e => (e.getAttribute('role')||e.tagName.toLowerCase()) + '|'
         + (e.parentElement ? e.parentElement.tagName + '.' + (e.parentElement.className||'') : '');
+      // SHAPE signature within a group: normalized href (digits->#, param KEYS only, no values), or
+      // if no href, a text shape (length bucket + has-digit + first word). The minority shape = odd.
+      const shape = e => {
+        const h = e.getAttribute && e.getAttribute('href');
+        if (h) {
+          try { const u = new URL(h, location.href);
+            const keys = [...u.searchParams.keys()].sort().join(',');
+            return 'h:' + u.pathname.replace(/\d+/g,'#') + '?' + keys;
+          } catch(_) { return 'h:' + h.replace(/\d+/g,'#'); }
+        }
+        const t = (e.innerText||e.value||'').trim();
+        return 't:' + Math.min(6, Math.round(t.length/12)) + (/\d/.test(t)?'d':'') + '|' + (t.split(/\s+/)[0]||'').toLowerCase();
+      };
       const raw = Array.from(document.querySelectorAll(
         'a[href],button,[role=button],[role=link],input,select,textarea')).filter(vis);
-      const counts = {};
-      raw.forEach(e => { const s=sig(e); counts[s]=(counts[s]||0)+1; });
-      const KEEP=5, CAP=160, seen={}, marked={}, elements=[]; let ref=0;
-      const mk = e => { e.setAttribute('data-ok-ref', ref);
+      const groups = {};                                // sig -> ordered members
+      raw.forEach(e => { const s=sig(e); (groups[s]=groups[s]||[]).push(e); });
+      const KEEP=5, ODD=5, TAIL=5, CAP=160, elements=[]; let ref=0;
+      const mk = e => { if (e.getAttribute('data-ok-ref')!==null) return null;  // dedupe
+        e.setAttribute('data-ok-ref', ref);
         const o = {ref, role:(e.getAttribute('role')||e.tagName.toLowerCase()),
           name:(e.innerText||e.getAttribute('aria-label')||e.value||
                 e.getAttribute('placeholder')||'').trim().slice(0,80),
           href:e.getAttribute('href')}; ref++; return o; };
-      for (const e of raw) {
+      const push = e => { const o = mk(e); if (o) elements.push(o); };
+      for (const e of raw) {                            // walk in DOM order; expand each group once at its first member
         const s = sig(e);
-        if (counts[s] > KEEP) {                       // repetitive group → keep 5, then one marker
-          seen[s] = (seen[s]||0)+1;
-          if (seen[s] <= KEEP) elements.push(mk(e));
-          else if (!marked[s]) { marked[s]=true;
-            elements.push({role:(e.getAttribute('role')||e.tagName.toLowerCase()),
-                           collapsed:'+'+(counts[s]-KEEP)+' more similar'}); }
-        } else elements.push(mk(e));                  // heterogeneous / <=5 → keep all
+        const g = groups[s];
+        if (!g) continue;                               // already expanded
+        delete groups[s];
+        if (g.length <= KEEP) { g.forEach(push); }      // small group: keep all
+        else {
+          // dominant shape = most common; odds = members whose shape is in the minority
+          const sc = {}; g.forEach(x => { const k=shape(x); sc[k]=(sc[k]||0)+1; });
+          const dom = Object.keys(sc).sort((a,b)=>sc[b]-sc[a])[0];
+          const odds = g.filter(x => shape(x) !== dom).slice(0, ODD);
+          g.slice(0, KEEP).forEach(push);               // first 5
+          odds.forEach(push);                           // odd ones out (pagers etc.)
+          elements.push({role:(g[0].getAttribute('role')||g[0].tagName.toLowerCase()),
+                         collapsed:'+'+(g.length-KEEP)+' more similar'});
+          g.slice(-TAIL).forEach(push);                 // last 5 (pagers often sit at the end)
+        }
         if (elements.length >= CAP) break;
       }
       const out = {url:location.href, title:document.title, headings:heads, elements};
