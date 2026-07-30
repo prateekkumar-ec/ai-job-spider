@@ -185,28 +185,35 @@ _onboard_indexed = False
 
 
 def _onboard_jobs():
-    # Identity here is the (cpc_id, seed_url) PAIR: one cpc_id may be onboarded with several urls,
-    # and each pair is onboarded exactly once. The unique compound index enforces that and makes the
-    # queue_onboard upsert race-safe (two simultaneous /onboard for the same pair can't both insert).
+    # Identity here is the cpc_id: a cpc has exactly ONE onboard record. Re-onboarding with a
+    # different url overwrites that record in place (see queue_onboard) instead of adding a second,
+    # so a cpc never accumulates multiple lifecycle rows. The unique cpc_id index enforces that and
+    # makes the queue_onboard upsert race-safe.
     global _onboard_indexed
     coll = db().onboard_cpc
     if not _onboard_indexed:
-        coll.create_index([("cpc_id", 1), ("seed_url", 1)], unique=True)
+        coll.create_index("cpc_id", unique=True)
         _onboard_indexed = True
     return coll
 
 
 def queue_onboard(cpc_id, seed_url):
-    # A (cpc_id, url) PAIR is onboarded EXACTLY ONCE, ever. If this exact pair already has a record —
-    # queued, running, success, OR failed — we never onboard it again; we just report its existing
-    # status. (The same cpc_id with a DIFFERENT url is a separate onboarding and IS allowed.)
-    # Returns (status, newly_queued).
-    existing = _onboard_jobs().find_one({"cpc_id": cpc_id, "seed_url": seed_url})
-    if existing:
+    # A cpc has ONE onboard record. If it already has one for THIS SAME url — queued, running,
+    # success, OR failed — we never onboard it again; we just report its existing status. If a
+    # DIFFERENT url arrives (a re-onboard), we overwrite that single record in place and reset its
+    # lifecycle to queued, so the cpc never ends up with two rows. Returns (status, newly_queued).
+    coll = _onboard_jobs()
+    existing = coll.find_one({"cpc_id": cpc_id})
+    if existing and existing.get("seed_url") == seed_url:
         return existing["status"], False
-    _onboard_jobs().insert_one(
-        {"cpc_id": cpc_id, "seed_url": seed_url, "status": "queued", "queued_at": _now(),
-         "started_at": None, "finished_at": None, "error": None})
+    # new cpc, or same cpc with a different url → (re)queue the single record for this cpc. upsert on
+    # the unique cpc_id key is race-safe: concurrent /onboard for the same cpc can't create two rows.
+    coll.update_one(
+        {"cpc_id": cpc_id},
+        {"$set": {"seed_url": seed_url, "status": "queued", "queued_at": _now(),
+                  "started_at": None, "finished_at": None, "error": None}},
+        upsert=True,
+    )
     return "queued", True
 
 
@@ -233,8 +240,9 @@ def requeue_stale_running():
 
 def mark_onboard_done(cpc_id, seed_url, ok, error=None):
     # `ok` only decides the terminal status — it is NOT stored (status is the source of truth, and
-    # the verify sample already lives on the artifact as sample_job). Targets the (cpc_id, url) pair
-    # so the right record is closed out when a cpc_id has several urls in flight.
+    # the verify sample already lives on the artifact as sample_job). Filters on seed_url too so a
+    # slow onboard that finishes AFTER a re-onboard reset the record to a new url no-ops instead of
+    # clobbering the newer queued entry.
     _onboard_jobs().update_one(
         {"cpc_id": cpc_id, "seed_url": seed_url},
         {"$set": {"status": "success" if ok else "failed", "error": error, "finished_at": _now()}},
