@@ -37,8 +37,7 @@ def _artifacts():
             coll.drop_index("seed_url_1")
         except Exception:
             pass
-        coll.create_index("cpc_id", unique=True,
-                          partialFilterExpression={"cpc_id": {"$type": "string"}})
+        coll.create_index("cpc_id", unique=True)
         _artifacts_indexed = True
     return coll
 
