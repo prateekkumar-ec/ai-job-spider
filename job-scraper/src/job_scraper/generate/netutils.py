@@ -230,14 +230,133 @@ def _job_key_hits(obj):
                if re.search(r"""[,{\s"']""" + t + r"""["']?\s*:""", obj))
 
 
-def _lean_array(arr, keep=2, obj_cap=300):
-    # a lean view of one embedded array: its first `keep` objects (each clipped to obj_cap) then a
-    # "(+N more objects)" marker — same idea as lean_html's sibling-collapse. Shows the array's SHAPE
-    # (its keys) and how many rows it holds, without dumping a multi-KB dataset.
+def _skip_string(s, i):
+    # s[i] opens a string literal ('..', "..", `..`); return the index just past its closing quote. A
+    # template literal's ${...} expressions are stepped over as code, so a quote or backtick inside
+    # them does not end the template.
+    q, i, n = s[i], i + 1, len(s)
+    while i < n:
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == q:
+            return i + 1
+        if q == "`" and c == "$" and i + 1 < n and s[i + 1] == "{":
+            i = _skip_code(s, i + 2, "}")
+            continue
+        i += 1
+    return n
+
+
+def _skip_code(s, i, close):
+    # step over JS code from s[i] up to and including the `close` char that ends it at depth 0
+    # (strings and nested brackets/parentheses are stepped over); return the index just past it.
+    depth, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        if c in "\"'`":
+            i = _skip_string(s, i)
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0 and c == close:
+                return i + 1
+            depth -= 1
+        i += 1
+    return n
+
+
+def _top_level_entries(obj):
+    # split an object literal "{...}" into its top-level entries: the raw text between its top-level
+    # commas. Commas inside strings, brackets and parentheses (e.g. call arguments) are not split
+    # points. Regex literals and comments are not recognised; minified data objects rarely hold them.
+    entries, start, depth, i, n = [], 1, 0, 1, len(obj)
+    while i < n:
+        c = obj[i]
+        if c in "\"'`":
+            i = _skip_string(obj, i)
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:                         # the object's own closing brace
+                entries.append(obj[start:i])
+                return entries
+            depth -= 1
+        elif c == "," and depth == 0:
+            entries.append(obj[start:i])
+            start = i + 1
+        i += 1
+    entries.append(obj[start:])
+    return entries
+
+
+def _split_key(entry):
+    # an entry's "key:" prefix and its value text; None for an entry without a plain key (shorthand,
+    # spread, computed key, method), which is then clipped as a whole.
+    i, n = 0, len(entry)
+    while i < n:
+        c = entry[i]
+        if c in "\"'`":
+            i = _skip_string(entry, i)
+            continue
+        if c == ":":
+            return entry[:i + 1], entry[i + 1:]
+        if c in "([{":
+            return None
+        i += 1
+    return None
+
+
+def _clip_text(text, cap):
+    # keep the first `cap` source chars plus a "…(+N more chars)" marker (N = hidden source chars).
+    # The cut never splits an escape sequence (\n, \", \xHH, \uXXXX, \u{...}): it moves to just before it.
+    if len(text) <= cap:
+        return text
+    cut = cap
+    b = text.rfind("\\", max(0, cut - 10), cut)
+    if b != -1:
+        run = 0
+        while b - run >= 0 and text[b - run] == "\\":
+            run += 1
+        if run % 2 == 1:                            # the backslash at b starts an escape
+            nxt = text[b + 1:b + 2]
+            if text[b + 1:b + 3] == "u{":
+                end = text.find("}", b) + 1 or len(text)
+            else:
+                end = b + {"u": 6, "x": 4}.get(nxt, 2)
+            if end > cut:
+                cut = b
+    return text[:cut] + f"…(+{len(text) - cut} more chars)"
+
+
+def _clip_object_values(obj, cap=200):
+    # every top-level key of an object literal stays exactly as written; only a value whose raw text
+    # is longer than `cap` is shortened (via _clip_text). Nested values stay raw text, not re-parsed,
+    # and an object with no long value comes out byte-identical.
+    if not obj.startswith("{"):
+        return _clip_text(obj, cap)
+    out = []
+    for entry in _top_level_entries(obj):
+        kv = _split_key(entry)
+        out.append(kv[0] + _clip_text(kv[1], cap) if kv else _clip_text(entry, cap))
+    return "{" + ",".join(out) + "}"
+
+
+def _lean_array(arr, keep=2):
+    # a lean view of one embedded array: its first `keep` objects then a "(+N more objects)" marker —
+    # same idea as lean_html's sibling-collapse. Each object keeps every top-level key with long values
+    # clipped (_clip_object_values), so the array's SHAPE (all its keys) and how many rows it holds
+    # are shown without dumping a multi-KB dataset.
     objs = _array_objects(arr)
     if not objs:
-        return arr[:obj_cap]
-    head = [(o[:obj_cap] + "…" if len(o) > obj_cap else o) for o in objs[:keep]]
+        return arr[:300]
+    try:
+        head = [_clip_object_values(o) for o in objs[:keep]]
+    except Exception:  # an odd object must never fail exploration: fall back to a plain 300-char cut
+        head = [(o[:300] + "…" if len(o) > 300 else o) for o in objs[:keep]]
     more = f", …(+{len(objs) - keep} more objects)" if len(objs) > keep else ""
     return "[" + ", ".join(head) + more + "]"
 

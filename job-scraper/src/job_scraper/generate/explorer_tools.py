@@ -210,10 +210,9 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
         if blocked:
             res["blocked"] = blocked
             res["blocked_note"] = (
-                "This is an anti-bot challenge wall, NOT the real site — a headless browser cannot "
-                "pass it, so this HTML is useless for recon. Try at most ONE alternative (a "
-                "different careers URL/host). If the wall persists, call abort(cause=...) NOW — do "
-                "NOT keep retrying goto/finish, that only wastes steps.")
+                "This page looks like an anti-bot challenge wall. If it shows no real site content, "
+                "the browser can't get past it: try at most one other URL or host, then "
+                "abort(cause=...). If it does show real content, it is not a wall; continue.")
         return res
 
     def _show(el, mode):
@@ -666,9 +665,13 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
                 "parameters": {"type": "object", "properties": props, "required": req}}
 
     tools = [
-        fn("goto", "Navigate to a URL and get the page back as TRIMMED HTML — scripts/"
-           "styles/media removed, structural attributes kept, repeated siblings collapsed — "
-           "so you can SEE its real structure and class names to find the job-item selector.",
+        fn("goto", "Navigate to a real page and get it back as trimmed HTML (scripts/styles/media "
+           "removed, structural attributes kept, repeated siblings collapsed) to learn its "
+           "structure and class names. This is the RENDERED page, after its JavaScript ran; the "
+           "browserless scraper gets only the raw server HTML, which can differ, so check "
+           "selectors against it with query(selector, index=N). Never goto an API/data URL: its "
+           "response is already captured; read it with inspect_request. Cookie/consent banners "
+           "are dismissed automatically. A suspected bot-challenge wall is flagged as \"blocked\".",
            {"url": {"type": "string"}}, ["url"]),
         fn("click", "Click an element. BEST: click(ref=N) using a ref from observe() — "
            "most reliable. Else click by visible text or CSS selector; if more than one "
@@ -688,11 +691,13 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
            "may also add `maybe_pagination` — GUESSED pager controls (cursor:pointer spans that "
            "look like page numbers/arrows), each with its own ref; try click(ref=N) and verify "
            "by the result.", {}, []),
-        fn("query", "Run a CSS selector against the LIVE DOM; returns the match COUNT plus "
-           "a few sample elements (text/href/html). Use it to find and COUNT the real job "
-           "items and to tell featured/recommended widgets apart from the regular list. "
-           "Pass index=N to run the selector on a CAPTURED response's HTML (from "
-           "triggered_requests) instead of the live page.",
+        fn("query", "Run a CSS selector and get the match COUNT plus a few sample elements "
+           "(text/href/html). By default it runs on the live page, which is RENDERED (after "
+           "JavaScript) and can include elements the browserless scraper never receives; pass "
+           "index=N to run it on a CAPTURED response's raw HTML instead, which is what the "
+           "scraper gets. Use class names and hrefs you saw in the goto HTML. Use it to find and "
+           "COUNT the real job items and to tell featured/recommended widgets apart from the "
+           "regular list.",
            {"selector": {"type": "string"},
             "limit": {"type": "integer", "description": "max sample elements (default 5)"},
             "index": {"type": "integer", "description": "captured request index — query its "
@@ -709,14 +714,17 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
            "that carried its job data. kind='listing' for a job-listing page: call it for "
            "page 1, then AGAIN each time you confirm the next listing page (page 2, page "
            "3…); 'job_detail' for a single job's page; 'other' otherwise. Pass calls=[index] "
-           "with the captured request(s) holding this page's jobs (from triggered_requests / "
-           "inspect_request); omit calls if the jobs are in the page itself.",
+           "with the captured request(s) holding this page's jobs (not an unrelated side "
+           "request) (from triggered_requests / inspect_request); omit calls if the jobs are in "
+           "the page itself.",
            {"kind": {"type": "string", "enum": ["listing", "job_detail", "other"]},
             "calls": {"type": "array", "items": {"type": "integer"},
                       "description": "captured request indexes that carried this page's job data"}},
            ["kind"]),
-        fn("inspect_request", "Full detail of one captured request by its index "
-           "(indexes come from the triggered_requests that goto/click/scroll return).",
+        fn("inspect_request", "Full detail of one captured request by its index (indexes come "
+           "from the triggered_requests that goto/click/scroll return): the request (method, url, "
+           "headers, body) and its response as `format` plus `items_excerpt`, a trimmed view in "
+           "which arrays show their first items and \"(+N more)\".",
            {"index": {"type": "integer"}}, ["index"]),
         fn("find_in_responses", "Find which captured responses actually contain data you can see on "
            "the page — use it whenever you need to locate which request holds the listing/job/detail "
@@ -741,49 +749,41 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
         fn("finish", "Declare the discovered flow and end exploration. The listing/detail "
            "pages themselves come from the save_page snapshots you took.",
            {"listing_data_source": {"type": "string", "enum": ["page", "network_call"],
-            "description": "WHERE you saw the listing jobs — 'page' if on the live page, "
-            "'network_call' if through a captured request."},
-            "per_job_detail_page": {"type": "boolean", "description": "Does each job have its OWN "
-            "separate detail page? true = there IS a per-job page (you MUST have opened one and "
-            "saved a job_detail snapshot). false = there is NO per-job page: the listing response "
-            "ITSELF already carries the full DESCRIPTION text for every job (a single-page / "
-            "embedded site). Decide this HONESTLY — only say false after confirming the listing "
-            "actually contains the descriptions; do not use it to skip the work of finding a "
-            "real detail page."},
+            "description": "Where the listing jobs come from: 'page' if the page's raw server "
+            "HTML holds them, 'network_call' if a captured request does."},
+            "per_job_detail_page": {"type": "boolean", "description": "Does each job have its own "
+            "detail page? true = yes (you opened one and saved a job_detail snapshot). false = no: "
+            "the listing itself holds every job's full description. Say false only after "
+            "confirming that, never to skip finding a real detail page."},
             "detail_data_source": {"type": "string", "enum": ["page", "network_call"],
-            "description": "WHERE a job's DETAIL data is — 'page' if in the job page, "
-            "'network_call' if a per-job request you captured. Omit if per_job_detail_page is false."},
+            "description": "Where a job's detail data comes from: 'page' if the job page's raw "
+            "server HTML holds it, 'network_call' if a per-job request you captured does. Omit if "
+            "per_job_detail_page is false."},
             "page_size": {"type": "integer", "description": "items per listing page (or the "
-                          "item_count of the single full call if there is no pagination)"},
+                          "number of items in the single full call if there is no pagination)"},
             "total_hint": {"type": "integer", "description": "total jobs on the site if visible"},
-            "items_selector": {"type": "string", "description": "ONLY for an HTML/page listing: "
-                               "the CSS selector you VERIFIED with query() that matches the real "
-                               "job items. Leave empty for a JSON network_call listing — the "
-                               "generator reads the JSON field, no selector needed."},
+            "items_selector": {"type": "string", "description": "CSS selector matching the real "
+                               "job items when they are HTML (the page, or an HTML response or "
+                               "field), verified on the raw HTML with query(selector, index=N). "
+                               "Leave empty for a JSON listing: the generator reads the JSON "
+                               "field instead."},
             "plan": {"type": "object", "description":
-                     "A step-by-step PLAN telling the code generator exactly how to scrape "
-                     "THIS site, grounded STRICTLY in what you actually saw via inspect_request "
-                     "(name the REAL keys/params/selectors — do NOT invent field names). "
-                     "Free-form ordered steps with your own keys, e.g. {\"step1_paginate\":{...}, "
-                     "\"step2_parse_listing\":{...}, \"step3_fetch_details\":{...}}. "
-                     "EACH step MUST include a \"note\" string with the concrete instruction/"
-                     "caveat the generator needs while coding THAT step. Cover: pagination "
-                     "(which param changes & how, page size, when to stop — or state it is a "
-                     "SINGLE FULL CALL with no pagination); the listing response FORMAT "
-                     "and WHERE the items are (which field; if the body is a ROOT JSON ARRAY "
-                     "say 'root array, iterate directly' — do NOT name a wrapper field that is "
-                     "not there). Be precise about format: if the body is JSON but a "
-                     "field holds an ESCAPED HTML STRING of the cards (json-wrapped-html), the "
-                     "note MUST say which field holds the HTML and that it must be parsed with "
-                     "the selector (NOT read as a JSON array). Which fields come FROM THE LISTING "
-                     "and how; whether a DETAIL page is needed (compare listing vs the detail "
-                     "samples). If so, the detail URL MUST be the one that actually RETURNED "
-                     "the detail data you saw — give that exact url, or how to FORGE it from "
-                     "listing fields (a template) so it matches that same url/pattern. Do NOT "
-                     "point at a different listing url/apply field that is not where the detail "
-                     "data came from. Name which fields to take from detail (e.g. JSON-LD keys). "
-                     "If you are unsure of an exact field/selector, say so in that step's note "
-                     "and tell the generator to confirm it against the provided sample."}},
+                     "The plan the generator codes from, using only the real keys, params and "
+                     "selectors you saw. Ordered steps with your own keys (e.g. "
+                     "{\"step1_paginate\": {...}, \"step2_parse_listing\": {...}, "
+                     "\"step3_fetch_details\": {...}}); each step has a \"note\" with the concrete "
+                     "instruction for coding it. Cover:\n"
+                     "- pagination: which param changes and by how much, the page size, and when "
+                     "it stops; or that it is a single full call\n"
+                     "- the listing format and where the items are: a JSON field, a root array "
+                     "(\"iterate directly\"), or a JSON field holding an HTML string (name the "
+                     "field; parse it with the selector, not as a JSON array)\n"
+                     "- which fields come from the listing, and whether a detail page is needed\n"
+                     "- if so, the detail URL that actually returned the detail data (exact, or a "
+                     "template from listing fields; never an apply link) and which fields to take "
+                     "from it, naming every part of the description\n"
+                     "If you are unsure of a field or selector, say so in that step's note and "
+                     "tell the generator to confirm it against the sample."}},
            ["listing_data_source", "per_job_detail_page", "plan"]),
     ]
     return tools, handlers

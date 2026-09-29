@@ -106,6 +106,56 @@ def test_body_view_js_embedded():
     assert N.body_view(js, "application/javascript")["format"] == "js_embedded_data"
 
 
+# --- JS object shortening (the js_embedded_data view) --------------------------------------------
+def test_clip_object_values_keeps_keys_after_a_long_value():
+    # a long early value must not hide the keys after it (the vulcan.ai case: whatYouDo etc.)
+    obj = '{id:"a",description:`' + "x" * 500 + '`,whatYouDo:["one","two"],niceToHave:["n"]}'
+    out = N._clip_object_values(obj)
+    assert out == ('{id:"a",description:`' + "x" * 199 + '…(+302 more chars),'
+                   'whatYouDo:["one","two"],niceToHave:["n"]}')
+
+
+def test_clip_object_values_leaves_short_objects_byte_identical():
+    for src in ('{id:1, t:"a],[b", x:[1, 2,], y:{z:[]}}',          # brackets/commas inside a string
+                '{a:t("x","y"),b:new Date(1,2),c:1}',               # commas inside call arguments
+                '{a:`x${f(`y`, "}")}z`,b:1}',                        # backtick/brace inside ${...}
+                '{"quoted key": 1, [k]: 2, ...rest, m(){return 1}}'):
+        assert N._clip_object_values(src) == src
+
+
+def test_clip_object_values_never_drops_a_key_behind_a_call():
+    obj = '{a:t("x","y"),b:"' + "z" * 300 + '",c:3}'
+    out = N._clip_object_values(obj)
+    assert out.startswith('{a:t("x","y"),b:"') and out.endswith(',c:3}')
+
+
+def test_clip_text_never_splits_an_escape():
+    for esc in ("\\u00e9", "\\xE9", "\\n", '\\"', "\\u{1F600}"):
+        text = '"' + "x" * 197 + esc + "y" * 50 + '"'
+        out = N._clip_text(text, 200)
+        assert out.startswith('"' + "x" * 197) and "…(+" in out
+        kept = out[:out.index("…(+")]
+        assert kept == '"' + "x" * 197 + esc or kept == '"' + "x" * 197   # the escape is whole or out
+
+
+def test_lean_array_falls_back_to_a_plain_cut_instead_of_raising():
+    # template literals nested hundreds deep exhaust the recursion limit in the clipper; the view
+    # must still come back (as a plain 300-char cut) rather than fail exploration
+    deep = '[{a:' + '`${' * 600 + '1' + '}`' * 600 + ',b:1}]'
+    out = N._lean_array(deep)
+    assert out.startswith('[{a:`${') and len(out) <= 305
+
+
+def test_body_view_js_shows_every_key_of_the_shown_objects():
+    js = ('var jobs=[{id:"a",title:"Eng",location:"SF",description:"' + "y" * 400 + '",'
+          'requirements:["r1","r2"],department:"Engineering"},'
+          '{id:"b",title:"PM",location:"NYC",description:"plan",requirements:["r"],department:"Product"}];')
+    ex = N.body_view(js, "application/javascript")["arrays_excerpt"][0]
+    for key in ("id", "title", "location", "description", "requirements", "department"):
+        assert key + ":" in ex
+    assert "more chars)" in ex
+
+
 # --- JSON-LD extraction -------------------------------------------------------------------------
 def test_ld_from_html():
     html = '<script type="application/ld+json">{"@type":"JobPosting"}</script>'
