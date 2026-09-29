@@ -49,3 +49,7 @@ correct — it overwrites the golden.
 
 - `vulcan` — scaffolded (scraper.py + meta.json). **Not yet recorded** — run `record.py vulcan`
   once (online) to capture its cassette + snapshot.
+- `themednet` — recorded (7 responses, 6 jobs). Jobs live on Mednet's Ashby board, not the careers
+  page: the page's own JavaScript fails to start (its Next.js runtime file returns 404), so the Ashby
+  embed never loads. Exercises `utility.jobposting` (JSON-LD) and JSON embedded in board HTML. Details
+  in `sites/themednet/meta.json`.

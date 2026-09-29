@@ -1,0 +1,6 @@
+{
+  "cpc_id": "622537",
+  "seed_url": "https://www.themednet.org/careers",
+  "source": "Jobs are hosted on Mednet's Ashby board (https://jobs.ashbyhq.com/mednet), not on the careers page. The careers page only has an empty <div id=\"ashby_embed\">. Scraper fetches the Ashby board page, reads its embedded jobBoard.jobPostings JSON, then opens each job page (jobs.ashbyhq.com/mednet/<id>) and takes the JobPosting JSON-LD description via utility.jobposting, checking the JSON-LD title matches the listing.",
+  "notes": "Site broken at recording time: the careers HTML references Next.js build files that return 404 (main-app-9a0843b0e4f96b0f.js, app/page-07ede575c8862cf1.js, a css file), so the page's JavaScript never starts and the careers component's useEffect \u2014 which sets window.__ashbyBaseJobBoardUrl and adds the jobs.ashbyhq.com/mednet/embed script \u2014 never runs. #ashby_embed stays empty for every visitor (headed and headless). The board URL is only in the careers bundle /_next/static/chunks/app/careers/page-7ff505b0ce7b8d71.js. Prod stored 1 fake 'job' (a marketing heading). Explorer runs on gpt-6-luna/medium found the jobs 1 in 3 (by reading that bundle). Frozen code: gpt-6-luna run 1 (6 jobs). Recorded once via tests/replay/record.py."
+}
