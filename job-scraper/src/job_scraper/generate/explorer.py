@@ -249,9 +249,13 @@ def explore(url, max_steps=40):
 
         messages = [{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": f"Base URL: {url}\nDiscover the job listing flow."}]
-        page.goto(url, wait_until="domcontentloaded", timeout=45000)
-        page.wait_for_timeout(2000)
-        nav.append(f"goto {url}")
+        try:  # warm-up load: a slow first response must not end the run; the explorer's own goto retries it
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(2000)
+            nav.append(f"goto {url}")
+        except Exception as e:
+            print(f"[explore] warm-up load of {url} failed ({type(e).__name__}: {str(e).splitlines()[0]}); "
+                  "continuing", flush=True)
 
         result_flow = None
         # everything needed to price this run later: model + the three rate buckets. `input`

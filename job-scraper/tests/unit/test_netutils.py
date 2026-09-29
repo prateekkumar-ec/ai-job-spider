@@ -170,6 +170,21 @@ def test_blocked_reason():
     assert N.blocked_reason("Careers", "<div>ok</div>") is None
 
 
+def test_blocked_reason_ignores_a_marker_on_a_real_page():
+    # Cloudflare injects its challenge-platform beacon into ordinary pages (the ats.rippling.com
+    # case): with real content and links around it, it is not a wall
+    beacon = '<head><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></head>'
+    jobs = "".join(f'<a href="/jobs/{i}">Clinical Research Associate {i} — Remote, full-time</a>'
+                   for i in range(30))
+    assert N.blocked_reason("Alto Neuroscience, Inc.", f"<html>{beacon}<body>{jobs}</body></html>") is None
+
+
+def test_blocked_reason_keeps_a_marker_on_a_thin_page():
+    page = ('<html><head><script>window._cf_chl_opt={}</script></head>'
+            '<body><p>Verifying you are human. This may take a few seconds.</p></body></html>')
+    assert "_cf_chl_opt" in (N.blocked_reason("", page) or "")
+
+
 # --- misc gates ---------------------------------------------------------------------------------
 def test_base_domain():
     assert N.base_domain("jobs.acme.com") == "acme.com"
