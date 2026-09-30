@@ -9,6 +9,7 @@ import re
 import json
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
+from lxml import html as lxml_html
 
 JUNK = ("google", "analytics", "doubleclick", "facebook", "segment", "sentry",
         "hotjar", "optimizely", "fonts", "gstatic", "cookielaw", "recaptcha",
@@ -487,14 +488,32 @@ _BLOCK_MARKERS = ("cf-browser-verification", "challenge-platform", "_cf_chl_opt"
                   "enable javascript and cookies to continue")
 
 
+_THIN_TEXT, _THIN_LINKS = 1000, 5   # a challenge page: under 1000 chars of visible text and under 5 links
+
+
+def _is_thin(html):
+    # little visible text and almost no links: the shape of every real challenge page. HTML that
+    # cannot be parsed counts as thin, so a marker on it still reports a wall.
+    try:
+        doc = lxml_html.fromstring(html or "<html/>")
+        for el in doc.xpath("//script|//style|//noscript|//template"):
+            el.drop_tree()
+        text_len = len(re.sub(r"\s+", " ", doc.text_content()).strip())
+        return text_len < _THIN_TEXT and len(doc.xpath("//a[@href]")) < _THIN_LINKS
+    except Exception:
+        return True
+
+
 def blocked_reason(title, html):
-    # Return a short reason string if this looks like a bot-challenge wall, else None.
+    # Return a short reason string if this looks like a bot-challenge wall, else None. A challenge
+    # TITLE is conclusive. A MARKER alone is not: some (e.g. Cloudflare's challenge-platform beacon)
+    # are also injected into ordinary pages, so a marker counts only when the page is thin.
     t = (title or "").strip().lower()
     if t and any(b in t for b in _BLOCK_TITLES):
         return f"bot-challenge wall (title: {title.strip()[:60]!r})"
     low = (html or "")[:8000].lower()
-    for m in _BLOCK_MARKERS:
-        if m in low:
-            return f"bot-challenge wall (marker: {m})"
+    marker = next((m for m in _BLOCK_MARKERS if m in low), None)
+    if marker and _is_thin(html):
+        return f"bot-challenge wall (marker: {marker})"
     return None
 
