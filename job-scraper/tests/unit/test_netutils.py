@@ -205,6 +205,39 @@ def test_useful_cookies_filters_trackers_and_cross_domain():
     assert [c["name"] for c in out] == ["session"]
 
 
+def test_lean_html_can_keep_every_repeated_child():
+    html = "<body><div id='post'>" + "".join(f"<p class='x'>para {i}</p>" for i in range(5)) + "</div></body>"
+    assert "para 4" not in N.lean_html(html)
+    assert "para 4" in N.lean_html(html, collapse_repeats=False)
+
+
+# the nelsonco shape: the second job's title sits inside the container's 5th repeated block, past
+# what a collapsed view shows
+_POST = ("<html><body><script>var a = 1;</script><div id='post'>"
+         "<span><strong>First Job</strong></span>"
+         + "".join(f"<div class='x1'><div>paragraph {i}</div></div>" for i in range(4))
+         + "<div class='x1'><div>Equal opportunity.<span><strong>Second Job</strong></span>duties"
+         "</div></div></div></body></html>")
+
+
+def test_query_html_zooms_into_a_single_match():
+    one = N.query_html(_POST, "text/html", "#post", 5, 0)
+    assert one["count"] == 1
+    assert "First Job" in one["inner"] and "Second Job" in one["inner"]
+    assert "var a" not in one["inner"]                      # trimmed like the page view
+
+
+def test_query_html_adds_no_zoom_for_several_matches():
+    many = N.query_html(_POST, "text/html", "#post strong", 5, 0)
+    assert many["count"] == 2 and "inner" not in many
+
+
+def test_zoom_html_is_capped():
+    big = "<div id='c'>" + "".join(f"<p>{'word ' * 40}{i}</p>" for i in range(100)) + "</div>"
+    z = N.zoom_html(big)
+    assert len(z) <= 3000 + 40 and z.endswith("more chars -->")
+
+
 def test_lean_html_drops_scripts_and_collapses_repeats():
     html = ("<html><body><script>evil()</script>"
             + "".join(f'<div class="job">{c}</div>' for c in "ABCD")

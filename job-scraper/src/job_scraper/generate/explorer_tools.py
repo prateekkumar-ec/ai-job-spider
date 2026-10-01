@@ -7,7 +7,7 @@ netutils (imported below). The dependency runs explorer.py -> explorer_tools -> 
 import re
 import time
 from job_scraper import config
-from job_scraper.generate.netutils import body_view, lean_html, query_html, blocked_reason
+from job_scraper.generate.netutils import body_view, lean_html, query_html, blocked_reason, zoom_html
 
 
 CONSENT_SELECTORS = (
@@ -578,7 +578,8 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
         text:(e.innerText||'').trim().slice(0,120),
         href:(e.getAttribute&&e.getAttribute('href'))||null,
         html:e.outerHTML.slice(0,600)}));
-      return {selector:q.selector, count:els.length, samples};
+      const outer = els.length === 1 ? els[0].outerHTML.slice(0, 500000) : null;
+      return {selector:q.selector, count:els.length, samples, outer};
     }
     """
 
@@ -630,6 +631,9 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
             return out
         try:
             r = page.evaluate(query_js, {"selector": selector, "limit": limit})
+            outer = r.pop("outer", None) if isinstance(r, dict) else None
+            if outer:  # single match: show what is inside it
+                r["inner"] = zoom_html(outer)
             if isinstance(r, dict) and "error" not in r:
                 if r.get("count") == 0:
                     zero_q["n"] += 1
@@ -697,7 +701,8 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
            "index=N to run it on a CAPTURED response's raw HTML instead, which is what the "
            "scraper gets. Use class names and hrefs you saw in the goto HTML. Use it to find and "
            "COUNT the real job items and to tell featured/recommended widgets apart from the "
-           "regular list.",
+           "regular list. A single match also returns `inner`: that element's trimmed HTML with "
+           "every child kept, to look inside a container.",
            {"selector": {"type": "string"},
             "limit": {"type": "integer", "description": "max sample elements (default 5)"},
             "index": {"type": "integer", "description": "captured request index — query its "
