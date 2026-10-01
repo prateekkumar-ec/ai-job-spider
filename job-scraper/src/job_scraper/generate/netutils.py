@@ -110,11 +110,12 @@ def _trim_json(v):
     return v
 
 
-def lean_html(html, max_chars=12000):
-    # the ONE html trimmer (goto + inspect): drop scripts/styles/media, strip non-structural
-    # attributes, collapse repeated siblings (keep 3), cap length — so structure + class
-    # names + job text are visible regardless of where they sit. WE control the trimming;
-    # tune it here for all sites.
+def lean_html(html, max_chars=12000, collapse_repeats=True):
+    # the ONE html trimmer (goto + inspect + query zoom): drop scripts/styles/media, strip
+    # non-structural attributes, collapse repeated siblings (keep 3), cap length — so structure +
+    # class names + job text are visible regardless of where they sit. WE control the trimming;
+    # tune it here for all sites. collapse_repeats=False keeps every child (the zoom into one
+    # element, where repeated blocks are content, not a list).
     try:
         soup = BeautifulSoup(html or "", "lxml")
     except Exception:
@@ -139,9 +140,20 @@ def lean_html(html, max_chars=12000):
                 collapse(child)
         for (name, cls), n in dropped.items():
             tag.append(Comment(f" +{n} more {name}{('.' + '.'.join(cls.split())) if cls else ''} "))
-    collapse(soup.body or soup)
+    if collapse_repeats:
+        collapse(soup.body or soup)
     s = str(soup.body or soup)
     return s if len(s) <= max_chars else s[:max_chars] + f"<!-- +{len(s) - max_chars} more chars -->"
+
+
+_ZOOM_CHARS = 3000
+
+
+def zoom_html(element_html):
+    # the one element a query matched, as lean HTML with EVERY child kept, so a query on a
+    # container shows what is inside it (e.g. job titles further down a content area that the
+    # page view cut off or collapsed)
+    return lean_html(element_html, max_chars=_ZOOM_CHARS, collapse_repeats=False)
 
 
 def _match_bracket(s, start):
@@ -459,6 +471,8 @@ def query_html(body, ct, selector, limit, index):
     out = {"selector": selector, "source": f"response#{index}", "count": len(els),
            "samples": [{"text": e.get_text(" ", strip=True)[:120],
                         "href": e.get("href"), "html": str(e)[:600]} for e in els[:limit]]}
+    if len(els) == 1:
+        out["inner"] = zoom_html(str(els[0]))
     if not els:
         out["hint"] = ("0 matches — inspect_request this index to see the response's real "
                        "structure/classes, then use those.")
