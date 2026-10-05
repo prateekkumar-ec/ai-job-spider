@@ -104,6 +104,7 @@ def run_scraper(code, allow_hosts, idle_timeout=300, hard_cap=1800, memory="1g",
         def kill(reason):
             if killed["reason"] is None:
                 killed["reason"] = reason
+            proc.kill()  # the client can outlive its container, blocked on a stdout pipe we stopped reading
             _run(["docker", "kill", run_name], timeout=20)
 
         hard_timer = threading.Timer(hard_cap, lambda: kill("hard_cap"))
