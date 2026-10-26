@@ -76,6 +76,8 @@ JOBS_FRESHNESS_HOURS = _int("JOBS_FRESHNESS_HOURS", 48)
 
 # --- Onboard worker (queue drainer) ---
 ONBOARD_INTERVAL = _int("ONBOARD_INTERVAL", 30)    # seconds to wait when the queue is empty
+ONBOARD_TIMEOUT = _int("ONBOARD_TIMEOUT", 1800)    # max seconds one site may take before it is killed
+ONBOARD_MAX_TIMEOUTS = _int("ONBOARD_MAX_TIMEOUTS", 2)  # timeouts before a site is failed, not requeued
 
 # --- Explorer / recon (AI generation: browser + logging) ---
 HEADLESS = _bool("HEADLESS", True)
