@@ -210,7 +210,7 @@ def queue_onboard(cpc_id, seed_url):
     coll.update_one(
         {"cpc_id": cpc_id},
         {"$set": {"seed_url": seed_url, "status": "queued", "queued_at": _now(),
-                  "started_at": None, "finished_at": None, "error": None}},
+                  "started_at": None, "finished_at": None, "error": None, "timeouts": 0}},
         upsert=True,
     )
     return "queued", True
@@ -246,6 +246,27 @@ def mark_onboard_done(cpc_id, seed_url, ok, error=None):
         {"cpc_id": cpc_id, "seed_url": seed_url},
         {"$set": {"status": "success" if ok else "failed", "error": error, "finished_at": _now()}},
     )
+
+
+def mark_onboard_timeout(cpc_id, seed_url, max_timeouts, error):
+    # A site that ran out of time goes to the BACK of the queue (fresh queued_at) so the rest of the
+    # queue moves on; once it has timed out max_timeouts times it is failed instead of retried again.
+    # Returns the new status, or None if the record was re-onboarded to another url meanwhile.
+    coll = _onboard_jobs()
+    doc = coll.find_one_and_update(
+        {"cpc_id": cpc_id, "seed_url": seed_url},
+        {"$inc": {"timeouts": 1}, "$set": {"error": error}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not doc:
+        return None
+    if doc["timeouts"] >= max_timeouts:
+        coll.update_one({"_id": doc["_id"]},
+                        {"$set": {"status": "failed", "finished_at": _now()}})
+        return "failed"
+    coll.update_one({"_id": doc["_id"]},
+                    {"$set": {"status": "queued", "queued_at": _now(), "started_at": None}})
+    return "queued"
 
 
 def onboard_status(cpc_id, url=None):
