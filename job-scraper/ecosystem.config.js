@@ -46,7 +46,7 @@ module.exports = {
       // Stateless HTTP API — only queues sites into Mongo. Light; can scale instances if needed.
       ...common,
       ...logs("scraper-api"),
-      name: "JobScraper_Server",
+      name: "jobScraper.server",
       script: BIN,
       args: "serve --host 127.0.0.1 --port 8000",
     },
@@ -55,7 +55,7 @@ module.exports = {
       // Heavy: this box needs Playwright + a browser + Docker. Single instance (one at a time).
       ...common,
       ...logs("scraper-onboard"),
-      name: "JobScraper_Onboard_Worker",
+      name: "jobScraper.onboardWorker",
       script: BIN,
       args: "onboard-worker",   // empty-poll interval comes from ONBOARD_INTERVAL in .env
     },
@@ -64,7 +64,7 @@ module.exports = {
       // by --workers / EXEC_WORKERS). Also needs Docker. Remove this app if you run exec elsewhere.
       ...common,
       ...logs("scraper-exec"),
-      name: "JobScraper_Exec_Worker",
+      name: "jobScraper.execWorker",
       script: BIN,
       args: "exec",   // due-check interval comes from EXEC_INTERVAL in .env
     },
