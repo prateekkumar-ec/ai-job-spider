@@ -46,8 +46,8 @@ OPENAI_MODEL = _str("OPENAI_MODEL", "gpt-6-luna")  # fallback for both stages be
 EXPLORER_MODEL = _str("EXPLORER_MODEL") or OPENAI_MODEL    # browser recon agent (tool-calling loop)
 GENERATOR_MODEL = _str("GENERATOR_MODEL") or OPENAI_MODEL  # scraper code generator
 # reasoning-model effort. these are reasoning models (gpt-5.x / o-series): they reject `temperature`
-# and instead take `reasoning_effort` — keep it low so a 40-step loop doesn't burn reasoning tokens.
-REASONING_EFFORT = _str("REASONING_EFFORT", "low")
+# and instead take `reasoning_effort`. medium matches prod; low is cheaper on a 40-step loop.
+REASONING_EFFORT = _str("REASONING_EFFORT", "medium")
 # ask the model for a reasoning SUMMARY and print it — those are extra output tokens (more cost), so
 # turn it on only in local dev to watch the generator think; leave OFF in prod.
 SHOW_REASONING = _bool("SHOW_LLM_REASONING", False)
