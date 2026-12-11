@@ -767,6 +767,18 @@ def build_tools_and_handlers(page, ctx, captured, nav, snapshots, req_seq, seq):
             "page_size": {"type": "integer", "description": "items per listing page (or the "
                           "number of items in the single full call if there is no pagination)"},
             "total_hint": {"type": "integer", "description": "total jobs on the site if visible"},
+            "no_openings": {"type": "object", "description":
+                            "Only when the careers page explicitly states it has no open roles "
+                            "right now (e.g. 'No open positions', 'None right now'): the "
+                            "statement and the element that shows it, both checked against the "
+                            "saved listing page. Omit it otherwise.",
+                            "properties": {
+                                "text": {"type": "string", "description": "the statement, copied "
+                                         "exactly from the page"},
+                                "selector": {"type": "string", "description": "CSS selector of "
+                                             "the element that shows the statement, verified "
+                                             "with query(selector, index=N)"}},
+                            "required": ["text", "selector"]},
             "items_selector": {"type": "string", "description": "CSS selector matching the real "
                                "job items when they are HTML (the page, or an HTML response or "
                                "field), verified on the raw HTML with query(selector, index=N). "

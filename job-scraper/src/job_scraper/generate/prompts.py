@@ -63,7 +63,14 @@ EXPLORER_WORKFLOW = """Work through it:
    plus a hidden/collapsed section that is in the HTML even when hidden: the description is all
    of its parts, so name every part in the plan (some jobs may lack one). If the listing itself
    holds each job's full description, there is no detail page: finish with
-   per_job_detail_page=false and no job_detail snapshot."""
+   per_job_detail_page=false and no job_detail snapshot.
+6. If the careers page explicitly states it has no open roles right now (e.g. "No open
+   positions", "None right now"), save_page('listing') on that page, check the element that
+   shows the statement with query(selector, index=N) on the page's raw HTML, and finish with
+   per_job_detail_page=false and no_openings={text, selector}: the text copied exactly, and a
+   selector that matches only that element. The statement must be in the raw server HTML and
+   visible. A page that merely shows no jobs (still loading, an empty embed or iframe, a form, a
+   login wall) does not qualify: find where its jobs come from instead."""
 
 EXPLORER_OUTPUT = """When done, call finish with the plan (its description lists what the plan must cover).
 Finish only once you know how many jobs there are and how to reach every one of them."""
@@ -130,7 +137,13 @@ GENERATOR_INPUTS = """INPUTS — a PLAN plus the RECON DATA it was built from:
     * "page": data is in the page itself. You get page_html, json_ld (a preview of the page's
       parsed JSON-LD), and items_selector. network_calls are omitted.
   listing.pages[] are the listing pages in order (one page = no pagination); detail.samples[]
-  are two real job pages. Use the captures for the exact request to send and what to parse."""
+  are two real job pages. Use the captures for the exact request to send and what to parse.
+- NO_OPENINGS (only when present): the explorer verified that the listing page states it has no
+  open roles: `text`, shown by the element `selector`. Write the scraper for when roles appear
+  (the listing and detail flow as far as the captures show it). Check that element with the
+  selector exactly as given: when it is on the page, yield one empty batch (`yield []`) and stop.
+  When the page shows neither that element nor any job, raise an error: the page did not load as
+  expected (a bot wall, a changed page). A finalize with 0 records is accepted only in this case."""
 
 GENERATOR_OUTPUT = """OUTPUT — what scrape() hands the host:
 - scrape() is a synchronous generator (`def`, not `async def`; no asyncio) that yields batches,

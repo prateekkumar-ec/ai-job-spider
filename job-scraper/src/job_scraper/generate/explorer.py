@@ -12,7 +12,7 @@ from job_scraper import config
 from job_scraper.usage import accumulate_token_details
 from job_scraper.generate.netutils import (KEEP_CT, junk, find_array, useful_cookies,
                       is_jsonp_api, unwrap_jsonp, base_domain, body_view, job_data_array,
-                      count_job_arrays, ld_from_html)
+                      count_job_arrays, ld_from_html, check_no_openings)
 from job_scraper.generate.explorer_tools import build_tools_and_handlers
 from job_scraper.generate.prompts import EXPLORER_SYSTEM
 
@@ -175,6 +175,40 @@ def _display_ctx(headless):
     return Display(size=(1366, 768))
 
 
+def _same_page(a, b):
+    return (a or "").split("#")[0].rstrip("/") == (b or "").split("#")[0].rstrip("/")
+
+
+def _no_openings_problem(empty, args, snapshots, captured):
+    """Check a finish claiming the page has no openings. Returns (None, page_url) when accepted,
+    else (reason, None). The claim must not contradict the rest of the finish or the captures, and
+    its evidence must check out on the raw server HTML of a saved listing page."""
+    why = _no_openings_contradiction(empty, args, snapshots, captured)
+    if why:
+        return why, None
+    for snap in snapshots["listing"]:
+        docs = [e for e in captured if "html" in (e.get("content_type") or "")
+                and e.get("method") == "GET" and _same_page(e.get("url"), snap.get("page_url"))]
+        raw = docs[-1].get("response") if docs else None
+        why = check_no_openings(raw, empty.get("text"), empty.get("selector"))
+        if why is None:
+            return None, docs[-1]["url"]
+    return why, None
+
+
+def _no_openings_contradiction(empty, args, snapshots, captured):
+    if not isinstance(empty, dict):
+        return "no_openings must be an object with text and selector"
+    if (args.get("total_hint") or 0) > 0 or args.get("per_job_detail_page") or snapshots.get("job_detail"):
+        return "this finish also reports jobs (total_hint, per_job_detail_page or a saved job page)"
+    if any(job_data_array(e.get("response") or "") for e in captured
+           if "json" in (e.get("content_type") or "") or "javascript" in (e.get("content_type") or "")):
+        return "a captured response holds job data, so the jobs come from there"
+    if not snapshots.get("listing"):
+        return "save_page('listing') on the careers page first; the evidence is checked on that page"
+    return None
+
+
 def explore(url, max_steps=40):
     headless = config.HEADLESS
     slow_mo = config.SLOWMO
@@ -303,7 +337,20 @@ def explore(url, max_steps=40):
                     lp = len(snapshots.get("listing", []))
                     dp = len(snapshots.get("job_detail", []))
                     th, ps = args.get("total_hint") or 0, args.get("page_size") or 0
-                    if th and ps and th > 2 * ps and lp < 3:  # many pages but <2 transitions seen
+                    empty = args.get("no_openings")
+                    if empty:
+                        why, page_url = _no_openings_problem(empty, args, snapshots, captured)
+                        if why:
+                            out = {"ok": False, "error": f"no_openings not accepted: {why}. "
+                                   "Fix the evidence, or leave no_openings out if the page does "
+                                   "not explicitly say it has no open roles."}
+                            finish_rejects += 1
+                        else:
+                            result_flow = {**args, "no_openings": {**empty, "url": page_url}}
+                            done = True
+                            out = {"ok": True}
+                        print(f"   ⤷ no_openings {'verified' if not why else 'rejected: ' + why}")
+                    elif th and ps and th > 2 * ps and lp < 3:  # many pages but <2 transitions seen
                         out = {"ok": False, "error": f"you captured only {lp} listing page(s), "
                                f"but ~{th} jobs at {ps}/page means MANY pages. Advance once "
                                "more and save_page page 3 — you need TWO transitions "
@@ -406,6 +453,7 @@ def explore(url, max_steps=40):
         "seed_url": url,
         "final_url": final_url,
         "blocked": flow.get("blocked"),  # set when the explorer aborted (bot-wall / inaccessible)
+        "no_openings": flow.get("no_openings"),  # verified statement that the page has no openings
         "plan": flow.get("plan") or {"note": "max_steps reached without finish"},
         "listing": {
             "data_source": listing_ds,
