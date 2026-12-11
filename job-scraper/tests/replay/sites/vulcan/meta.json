@@ -1,6 +1,6 @@
 {
   "cpc_id": "manual_75dd21ddf775f6b9",
   "seed_url": "https://vulcan.ai/jobs",
-  "source": "CSR React/Vite SPA: empty HTML shell; jobs are baked into the content-hashed JS bundle /assets/index-<hash>.js. Scraper reads the shell, derives the current bundle url by pattern, and extracts the embedded JS object-literal array via utility.js_objects(keys=True).",
-  "notes": "All rows share job_url=https://vulcan.ai/jobs (no per-job page); normalize makes each unique+synthetic. Recorded once via tests/replay/record.py."
+  "source": "CSR React/Vite SPA: empty HTML shell. The main bundle /assets/index-<hash>.js lazily imports /assets/Jobs-<hash>.js, where the jobs are JS object literals. Scraper reads the shell, follows index -> Jobs chunk by pattern, and extracts the jobs array via utility.js_objects(keys=True).",
+  "notes": "All rows share job_url=https://vulcan.ai/jobs (no per-job page); normalize makes each unique+synthetic. Recorded 2026-12-11 via tests/replay/record.py: 9 of the 14 live jobs. The chunk holds two arrays: H (9 engineering roles) and X (5 roles, some built at runtime by U.map(...) and spread in as ..._). js_objects returns only the best-scoring array, so X is missed."
 }

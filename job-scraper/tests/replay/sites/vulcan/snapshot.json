@@ -1,0 +1,128 @@
+[
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). Government staff do much of their daily work in Justinian. They research law across all fifty states, draft and redline bills, rules, memos and briefs, analyze budgets and agency data, handle their email and calendar, build apps and dashboards, and set up automations that keep working after they log off. They use it on the web, on desktop and on their phones, by voice, and from Slack, Teams and email. It works directly in Word, Excel, PowerPoint and PDF files. You would build new features across that product and polish the ones it already has. We release to customers several times a week.",
+      "job_id": "agent-orchestrator-justinian-features",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-justinian-features-bbf10b5c",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Justinian Features"
+    },
+    "job_ref": "225eaaf808f9a5f6eaa3dcf7ecc292a15db66058",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). Justinian has native iOS and Android apps, and this role owns both. New features usually ship on the web first. You would decide how soon each one reaches the phone, and you would own releases on both platforms: builds, store review, staged rollout and rollback. Agents build the apps and run the UI tests on simulators and emulators. You decide what those tests cover and what goes to the App Store and Google Play. Users open and review Word, Excel and PowerPoint files inside the app, so document handling on a small screen is a large part of the work.",
+      "job_id": "agent-orchestrator-mobile",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-mobile-dff07796",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Mobile"
+    },
+    "job_ref": "37d140292140f7532cbf84e1db8a20bb7d1c9ba9",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). A government agency usually starts with a pilot, then buys by purchase order, sometimes through a reseller, and assigns seats by department. You would own the system that records what each customer has bought and what each account, group and user is allowed to do. This role also covers agentic governance: how a government runs its own use of AI agents. Administrators customize their tenant, set permissions for their groups and monitor usage. A governor's office can monitor how employees across state government use Justinian and send them directives through agents. We are pushing the boundary of what this looks like, and you would decide much of how it works.",
+      "job_id": "agent-orchestrator-billing-and-paid-accounts",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-billing-and-paid-accounts-cb7f5e89",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Billing and Paid Accounts"
+    },
+    "job_ref": "49dea02d43f8e80e900715bed7460e7892367989",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). When Justinian writes code, builds an app or analyzes a file, it does the work on a cloud machine that belongs to that one chat. You would own that fleet of machines on AWS. The work is building on AWS services for scale and low latency: how many sessions the fleet can run at once, how quickly a machine starts, and how responsive it stays while an agent works. Infrastructure for AI agents is a new field, and this role is at the frontier of it.",
+      "job_id": "agent-orchestrator-cloud-infrastructure",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-cloud-infrastructure-524d073c",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Cloud Infrastructure"
+    },
+    "job_ref": "4122531372f7189836e22515cd27dfff34610b11",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). Justinian is a frontier model running inside a harness that we build: the agent loop, the tools, the context the model is given, memory, skills and helper agents. Changes to the harness change the quality of Justinian's answers. Our users are attorneys and analysts, and they check citations. You would own the harness and the evaluations we use to tell whether a change helped. We prefer a general harness with a small number of tools, so part of the job is deleting a narrow tool when a general one can do its work. You would also own the comparisons we publish at vulcan.ai/benchmarks. When a new frontier model comes out, you would test it against what we run and decide whether we switch.",
+      "job_id": "agent-orchestrator-ai-agent-scaffolding",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-ai-agent-scaffolding-e0f0b344",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, AI Agent Scaffolding"
+    },
+    "job_ref": "d449f85256b1176610ac6b7341c42a1c413037bd",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). Coding agents write most of our code, so each engineer here merges many times the pull requests they could write by hand. At that rate, how fast we ship depends on how long CI takes, whether a failing check can be trusted, how review works, and how safely a change reaches production. Nobody here owns those full time yet, and you would be the first. You would own the time it takes a change to go from pull request to production, and you would report it. Required checks have to be fast and have to fail only for real reasons, because a flaky check stalls every agent that runs into it. Agents review pull requests and people approve the risky ones, and you would decide where that boundary sits. You would also own uptime: service-level objectives, alerting, incident response, and postmortems that end in a code change. Releases go to our commercial environment and to AWS GovCloud, and rollback has to work in both.",
+      "job_id": "agent-orchestrator-site-reliability-and-devops",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-site-reliability-and-devops-9836fc8c",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Site Reliability and DevOps"
+    },
+    "job_ref": "f0032123f2ae69e66e7b1b41d27b793b75fcc145",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). Justinian answers from a database and knowledge graph of American laws, regulations, court cases, fiscal line items, enforcement records and health data, along with nonpublic data that we ingest for individual customers. One orchestrator owns all of it today, and you would share that ownership. The work covers the schema, query performance and search quality. It covers the scrapers and pipelines that keep federal, state and local sources current, and the ingestion of customer records, which have to stay isolated to the agency that provided them. It also covers the connectors to mail, calendar, Google Drive, OneDrive, SharePoint, Slack and Teams, which need maintenance whenever those services change. A recent example: a customer conversation in Louisiana led us to ingest the state land sales register, 619 sale records across 82 parishes, and it was searchable within the week.",
+      "job_id": "agent-orchestrator-database",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-database-1b74790d",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Database"
+    },
+    "job_ref": "88d21ff0b3946eda8424346c2e8bf1a322efb013",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). Justinian takes actions for its users: it runs code, reads documents and sends email. It does this for government agencies working on legal matters. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate). We also hold SOC 2 Type II, GovRAMP Ready (Moderate) and TX-RAMP Level 2. You would work with our Chief Information Security Officer on two kinds of work. The first is compliance: keeping the controls behind those certifications in place through continuous monitoring, and using agents to collect evidence and answer customer security questionnaires, with you checking what goes out. The second is the security of the product itself. Justinian reads documents and web pages that may have been written to manipulate it, so prompt injection, tool permissions, sandbox boundaries and isolation between customers are yours to test and harden.",
+      "job_id": "agent-orchestrator-security",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-security-6f3e0d85",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Security"
+    },
+    "job_ref": "1c2dbe1ad189fe622b751a1b2bde97c324872280",
+    "job_url_synthetic": true
+  },
+  {
+    "cpc_id": "manual_75dd21ddf775f6b9",
+    "job": {
+      "description": "Vulcan is the fastest-growing govtech startup of all time. Government adoption of AI lags the frontier, and it is of crucial importance that this not continue. Vulcan is the company putting frontier AI capabilities in the hands of governors, agency leaders and regulators. We build Justinian, an AI agent for government knowledge workers, and Trajan, a public-facing AI concierge for permits, licenses and regulatory questions. Justinian is deployed in governors' offices, state agencies and legislatures. Justinian for Government is FedRAMP 20x Certified, Class C (Moderate), and runs in AWS GovCloud (US). When Justinian fails for a user, it usually files the support ticket itself, with the conversation and logs attached. More than nine in ten of our open tickets were filed that way. Agents then try to reproduce the failure and draft a fix. A person still has to decide whether the reproduction is right, whether the fix should ship, and what to tell the customer. This role makes those decisions. You would reply to customers from your own inbox and ship most fixes yourself, handing off to an area owner only when the fix is a design decision. You would also turn requests down. Some customer requests would make the product worse for other users, and in those cases you explain why and change nothing. When the same problem comes in twice, you would change the product, the documentation or the agent so that it stops. Two orchestrators handle tickets today alongside their own areas. You would be the first person doing it full time, and you would build the agents and automations that keep the work from growing as fast as the customer count.",
+      "job_id": "agent-orchestrator-customer-engineering",
+      "job_url": "https://vulcan.ai/jobs#agent-orchestrator-customer-engineering-d2ded8ce",
+      "location": {
+        "name": "San Francisco, CA"
+      },
+      "title": "Agent Orchestrator, Customer Engineering"
+    },
+    "job_ref": "4cf3f425cb794049a95aed3e5274aa485fa0e86e",
+    "job_url_synthetic": true
+  }
+]
