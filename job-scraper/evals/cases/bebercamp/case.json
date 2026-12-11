@@ -1,0 +1,14 @@
+{
+  "cpc_id": "494837",
+  "seed_url": "https://www.bebercamp.com/work-at-beber-jobs",
+  "category": "custom_html",
+  "expect": {
+    "kind": "jobs"
+  },
+  "prod_onboard_secs": {
+    "secs": 32,
+    "on": "2026-08-14"
+  },
+  "max_secs": 180,
+  "notes": "Webflow accordion, all jobs on one page. 13 jobs on 2026-12-11; reference is the prod scraper, stable for 60 daily runs."
+}

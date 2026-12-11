@@ -1,0 +1,16 @@
+{
+  "cpc_id": "622537",
+  "seed_url": "https://www.themednet.org/careers",
+  "category": "stubborn",
+  "expect": {
+    "kind": "jobs",
+    "real_job_host": "jobs.ashbyhq.com",
+    "zero_is_safe_miss": true
+  },
+  "prod_onboard_secs": {
+    "secs": 104,
+    "on": "2026-07-01"
+  },
+  "max_secs": 540,
+  "notes": "Careers page embed is broken; the real jobs are on the Ashby board. Any job not on jobs.ashbyhq.com is a fake (prod stores the page heading as a job). Zero jobs is a safe miss."
+}
