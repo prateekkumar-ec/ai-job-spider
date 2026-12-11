@@ -41,7 +41,7 @@ def _str(name, default=None):
 
 # --- OpenAI ---
 OPENAI_API_KEY = _str("OPENAI_API_KEY")            # passed explicitly to OpenAI(); None -> client errors
-OPENAI_MODEL = _str("OPENAI_MODEL", "gpt-5.4-mini")  # fallback for both stages below
+OPENAI_MODEL = _str("OPENAI_MODEL", "gpt-6-luna")  # fallback for both stages below
 # the two AI stages can run different models; each falls back to OPENAI_MODEL if unset.
 EXPLORER_MODEL = _str("EXPLORER_MODEL") or OPENAI_MODEL    # browser recon agent (tool-calling loop)
 GENERATOR_MODEL = _str("GENERATOR_MODEL") or OPENAI_MODEL  # scraper code generator
