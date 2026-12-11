@@ -1,18 +1,13 @@
-"""Offline replay harness for regression-proofing already-working sites.
+"""Runs a frozen scraper.py on this machine, without Docker, with `hitweb` swapped out.
 
-The idea: for each site we freeze three things in sites/<name>/ —
-  scraper.py   the exact working scraper code (the artifact `code`, frozen),
-  cassette.json the network responses it received, recorded ONCE from the live site,
-  snapshot.json the normalized jobs that code produced from that cassette (the golden).
+A scraper does `from hitweb import Web` and calls `web.get(...)` / `web.post(...)`. This module
+decides what `hitweb` means for that run:
 
-A replay run re-executes the FROZEN scraper against the FROZEN cassette — no network — through
-the REAL sandbox/utility.py and src/job_scraper/normalize.py. Because the input never changes, the
-output is fully deterministic: any diff against snapshot.json means a shared-code change (utility's
-js_objects, normalize's rules, the hitweb contract) silently altered a site that already worked.
-That is exactly the regression we want a red test for.
+  replay  (test_replay.py) -> a fake Web that answers from cassette.json, no network
+  record  (record.py)      -> the real sandbox Web, with every response copied into a recorder
 
-record.py creates the cassette + snapshot (online, once). This module is the shared machinery used
-by both record.py (record mode) and test_replay.py (replay mode).
+`utility` is always the real sandbox/utility.py and the rows always go through the real
+normalize(), so a change to either shows up as a diff against snapshot.json.
 """
 import ast
 import sys
@@ -21,18 +16,21 @@ import json
 import importlib.util
 from pathlib import Path
 
+from job_scraper.normalize import normalize
+
 _HERE = Path(__file__).resolve().parent
-_ROOT = _HERE.parents[1]                 # repo root (.../job-scraper)
+_ROOT = _HERE.parents[1]                 # .../job-scraper
 _SANDBOX = _ROOT / "sandbox"
 
+
+# --- sites -------------------------------------------------------------------------------------
 
 def sites_dir():
     return _HERE / "sites"
 
 
 def sites_with_cassette():
-    # the sites the replay test can actually run: those that have been recorded. A site that is
-    # scaffolded but not yet recorded (no cassette) is skipped, not failed.
+    # only recorded sites (cassette + snapshot present) can be replayed
     d = sites_dir()
     if not d.is_dir():
         return []
@@ -40,7 +38,29 @@ def sites_with_cassette():
                   if p.is_dir() and (p / "cassette.json").exists() and (p / "snapshot.json").exists())
 
 
-# --- the response object the generated code sees (mirrors sandbox/hitweb.Resp) ---
+# --- request identity: method + url + GET params + POST body -----------------------------------
+
+def _frozen(value):
+    # a JSON copy: the cassette must hold the request as sent, even if the scraper later mutates it
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", "replace")
+    return json.loads(json.dumps(value, default=str)) if value not in ("", None) else None
+
+
+def _body(json_body=None, data=None):
+    # transports differ on which wins when both are given, so the key keeps both
+    if json_body is not None and data is not None:
+        return _frozen({"json": json_body, "data": data})
+    return _frozen(json_body if json_body is not None else data)
+
+
+def request_key(method, url, params=None, body=None):
+    # params and body are part of the key so page 2 of a paginated API never overwrites page 1
+    return json.dumps([method.upper(), url, _frozen(params or None), body], sort_keys=True, default=str)
+
+
+# --- the response object the scraper sees (same shape as sandbox/hitweb.Resp) -------------------
+
 class Resp:
     def __init__(self, status, text, url):
         self.status = status
@@ -55,19 +75,19 @@ class Resp:
         return json.loads(self.text)
 
 
-# --- cassette: recorded (method, url) -> response, served back during replay ---
+# --- replay: a fake Web that answers from the cassette -----------------------------------------
+
 class Cassette:
     def __init__(self, entries):
-        # last write wins if a url was fetched twice; the scraper is deterministic so that's fine.
-        self._by_key = {(e["method"].upper(), e["url"]): e for e in entries}
+        self._by_key = {request_key(e["method"], e["url"], e.get("params"), e.get("body")): e
+                        for e in entries}
 
-    def respond(self, method, url):
-        e = self._by_key.get((method.upper(), url))
+    def respond(self, method, url, params=None, body=None):
+        e = self._by_key.get(request_key(method, url, params, body))
         if e is None:
             raise LookupError(
-                f"replay miss: {method} {url} is not in the cassette. The frozen scraper asked for a "
-                "url that was not recorded — re-record this site (tests/replay/record.py) if its "
-                "request shape changed, or the code under test is fetching something new.")
+                f"replay miss: {method} {url} params={params!r} body={body!r} is not in the cassette. "
+                "Re-record this site (tests/replay/record.py) if its requests changed.")
         return Resp(e.get("status", 200), e.get("text", ""), url)
 
 
@@ -76,29 +96,33 @@ def load_cassette(path):
 
 
 def replay_web_class(cassette):
-    # a drop-in for hitweb.Web that serves the cassette instead of the network. Signature matches
-    # hitweb.Web so the generated code (web = Web(); web.get(...); web.post(...)) runs unchanged.
     class ReplayWeb:
         def __init__(self, impersonate=None, headers=None, timeout=30, retries=4):
             pass
 
         def get(self, url, headers=None, params=None, http_version=None, **_):
-            return cassette.respond("GET", url)
+            return cassette.respond("GET", url, params=params)
 
         def post(self, url, json=None, data=None, headers=None, http_version=None, **_):
-            return cassette.respond("POST", url)
+            return cassette.respond("POST", url, body=_body(json, data))
 
     return ReplayWeb
 
 
-# --- recording: wrap the REAL hitweb.Web, capture every response (record mode only) ---
+# --- record: the real Web, with every response copied into a recorder --------------------------
+
 class Recorder:
     def __init__(self):
         self.entries = []
 
-    def record(self, method, url, resp):
-        self.entries.append({"method": method.upper(), "url": url,
-                             "status": resp.status, "text": resp.text})
+    def record(self, method, url, resp, params=None, body=None):
+        entry = {"method": method.upper(), "url": url}
+        if params:
+            entry["params"] = _frozen(params)
+        if body is not None:
+            entry["body"] = _frozen(body)
+        entry.update(status=resp.status, text=resp.text)
+        self.entries.append(entry)
 
 
 def _load_module(name, path):
@@ -109,8 +133,6 @@ def _load_module(name, path):
 
 
 def recording_web_class(recorder):
-    # used by record.py ONLY (needs the network). Delegates to the real sandbox Web and tees every
-    # response into the recorder so a cassette can be written.
     real = _load_module("hitweb_real", _SANDBOX / "hitweb.py")
 
     class RecordingWeb:
@@ -119,21 +141,21 @@ def recording_web_class(recorder):
 
         def get(self, url, headers=None, params=None, http_version=None, **_):
             r = self._w.get(url, headers=headers, params=params, http_version=http_version)
-            recorder.record("GET", url, r)
+            recorder.record("GET", url, r, params=params)
             return r
 
         def post(self, url, json=None, data=None, headers=None, http_version=None, **_):
             r = self._w.post(url, json=json, data=data, headers=headers, http_version=http_version)
-            recorder.record("POST", url, r)
+            recorder.record("POST", url, r, body=_body(json, data))
             return r
 
     return RecordingWeb
 
 
-# --- executing the frozen scraper (mirrors sandbox/bootstrap.py's contract) ---
+# --- run: execute scrape() with hitweb swapped (same contract as sandbox/bootstrap.py) ---------
+
 def _strip_self_drive(src):
-    # same guard the cage uses: drop any top-level statement that drives scrape() so importing the
-    # module doesn't run the generator; we call scrape() exactly once below.
+    # drop top-level statements that call scrape(), as the sandbox does, so it runs exactly once
     try:
         tree = ast.parse(src)
     except SyntaxError:
@@ -145,9 +167,7 @@ def _strip_self_drive(src):
 
 
 def run_scraper_offline(code, web_cls):
-    # exec the frozen scraper with `hitweb` and `utility` resolved to OUR objects: hitweb.Web is the
-    # given web class (replay or recording), utility is the REAL sandbox/utility.py (so changes to it
-    # are exercised). Returns the flat list of record dicts scrape() yielded (mirrors bootstrap).
+    """Run the scraper with `hitweb.Web` = web_cls and the real utility; return every row it yielded."""
     utility = _load_module("utility", _SANDBOX / "utility.py")
     hitweb_mod = types.ModuleType("hitweb")
     hitweb_mod.Web = web_cls
@@ -179,15 +199,13 @@ def run_scraper_offline(code, web_cls):
                 sys.modules[k] = v
 
 
+# --- normalize: the production normalizer, then the readable snapshot view ---------------------
+
 def normalize_rows(rows, meta):
-    # run the scraped rows through the production normalizer, so the snapshot also pins normalize's
-    # behaviour (storage gate, url synthesis, sanitization).
-    from job_scraper.normalize import normalize
     out, _dropped = normalize(rows, meta.get("cpc_id", "replay"), meta.get("seed_url"))
     return out
 
 
 def as_golden(jobs):
-    # the comparable view: drop `raw` (the verbatim row — bulky and already implied by the rest) so
-    # the snapshot stays readable and diffs point at the canonical fields that regressed.
+    # `raw` is the verbatim row: bulky, and the canonical fields already cover it
     return [{k: v for k, v in j.items() if k != "raw"} for j in jobs]

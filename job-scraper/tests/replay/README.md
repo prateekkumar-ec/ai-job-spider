@@ -12,7 +12,7 @@ Each site lives in `sites/<name>/`:
 |------|------------|---------------|
 | `scraper.py`   | the exact working scraper code, frozen | copied from the active artifact |
 | `meta.json`    | `cpc_id`, `seed_url`, source notes | hand-written |
-| `cassette.json`| every `(method, url) -> response` that run fetched | recorded once, online |
+| `cassette.json`| every request that run made (method, url, GET params, POST body) → response | recorded once, online |
 | `snapshot.json`| the normalized jobs that run produced | recorded once, online (the golden) |
 
 A replay run re-executes the **frozen** `scraper.py` against the **frozen** `cassette.json` — no
