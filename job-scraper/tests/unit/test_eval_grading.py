@@ -1,6 +1,8 @@
 """Unit tests for the eval suite in evals/: scoring, report and child-process handling (no network, no LLM)."""
+import io
 import os
 import sys
+import json
 import time
 import _thread
 import threading
@@ -256,3 +258,12 @@ def test_stopping_kills_workers_started_from_other_threads(tmp_path):
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
     run._STOP.clear()
+
+
+def test_record_writes_one_json_line_per_result():
+    out = io.StringIO()
+    t = threading.Thread(target=run._record, args=(out, {"case": "pancake", "run": 1}), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive(), "_record deadlocked"
+    assert [json.loads(ln) for ln in out.getvalue().splitlines()] == [{"case": "pancake", "run": 1}]

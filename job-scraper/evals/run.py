@@ -57,7 +57,8 @@ def _say(text):
 
 def _record(results, line):
     with _OUT_LOCK:
-        _record(results, line)
+        results.write(json.dumps(line, default=str) + "\n")
+        results.flush()
 
 
 def _kill_group(proc, grace):

@@ -1,4 +1,5 @@
 import re
+import inspect
 import json
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
@@ -8,7 +9,8 @@ from job_scraper.usage import accumulate_token_details
 from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
 from job_scraper.generate.prompts import GENERATOR_SYSTEM
-from job_scraper.no_openings import CHANGED_MESSAGE
+from job_scraper import no_openings as statement_check
+from job_scraper.no_openings import checks_statement
 
 MODEL = config.GENERATOR_MODEL
 
@@ -241,41 +243,34 @@ def _bound_context(messages, keep_tail=6):
             m["content"] = ""
 
 
-NO_OPENINGS_SCRAPER = '''import unicodedata
-from hitweb import Web
-from lxml import html
-
-URL = {url!r}
-SELECTOR = {selector!r}
-TEXT = {text!r}
-
-
-def _norm(s):
-    return " ".join(unicodedata.normalize("NFKC", s or "").split()).casefold()
-
+NO_OPENINGS_SCRAPE = '''
 
 def scrape():
-    # the careers page states it has no openings: keep checking that statement every run
-    doc = html.fromstring(Web().get(URL).text)
-    if any(_norm(TEXT) in _norm(" ".join(el.itertext())) for el in doc.cssselect(SELECTOR)):
-        yield []
-        return
-    raise RuntimeError({message!r})
+    # the careers page states it has no openings: check the statement again on every run
+    resp = Web().get(URL)
+    if not resp.ok:
+        raise RuntimeError(f"careers page fetch failed: HTTP {resp.status}")
+    why = statement_problem(resp.text, TEXT, SELECTOR)
+    if why:
+        raise RuntimeError(f"{CHANGED_MESSAGE} ({why})")
+    yield []
 '''
 
 
 def no_openings_scraper(no_openings):
-    """The fixed scraper for a page that states it has no openings: no jobs while the statement is
-    there, an error once it is gone, so the site gets onboarded again with real jobs to learn from."""
-    return NO_OPENINGS_SCRAPER.format(url=no_openings["url"], selector=no_openings["selector"],
-                                      text=no_openings["text"], message=CHANGED_MESSAGE)
+    """The fixed scraper for a page that states it has no openings: the same statement check as
+    onboarding (the no_openings module, embedded), no jobs while it passes, an error once it does
+    not, so the site gets onboarded again with real jobs to learn from."""
+    return (inspect.getsource(statement_check) + "\nfrom hitweb import Web\n\n"
+            f"URL = {no_openings['url']!r}\nSELECTOR = {no_openings['selector']!r}\n"
+            f"TEXT = {no_openings['text']!r}\n" + NO_OPENINGS_SCRAPE)
 
 
 def accepts_empty(res, no_openings, code):
     """A verify run with zero records is acceptable only when the explorer verified that the page
     states it has no openings, the scraper checks that statement's element (its selector is in the
     code), and it ran to the end without an error."""
-    return bool(no_openings and no_openings.get("selector") and no_openings["selector"] in (code or "")
+    return bool(checks_statement(code, no_openings)
                 and res and res.get("ok") and res.get("complete", True)
                 and not res.get("error") and not res.get("rows"))
 
