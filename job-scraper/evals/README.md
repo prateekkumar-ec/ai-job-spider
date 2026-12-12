@@ -45,7 +45,7 @@ Nothing is written to Mongo: results, generated code and logs go to `evals/runs/
 | verdict | meaning |
 |---|---|
 | `pass` | finalized scraper, ≥ 90% of expected titles found, ≥ 90% of its jobs are real |
-| `fail` | wrong answer, onboarding failed on a site that has jobs, onboarding crashed / ran past 30 min, or the generated scraper raised or hung when re-run (graded on the jobs it produced first) |
+| `fail` | wrong answer, onboarding failed, a no-openings site not recognised as one, "no openings" claimed on a site that has jobs, onboarding crashed / ran past 30 min, or the generated scraper raised or hung when re-run (graded on the jobs it produced first) |
 | `safe_miss` | zero jobs where that is acceptable (themednet) |
 | `hard_fail` | fake jobs: any job on a no-openings site, or a themednet job that is neither on Ashby nor titled like a real Ashby job |
 | `infra` | rate limit / network / Docker down, or the eval's own re-scrape step failed (worker crash): not counted |
@@ -76,7 +76,7 @@ cases/<name>/
 |---|---|---|
 | `forourclimate` | Greenhouse board, detail page per job | reference (22 jobs on 2026-12-11) |
 | `bebercamp` | custom Webflow page, one page | reference (13 jobs on 2026-12-11) |
-| `pancake` | page that says it has no openings | 0 jobs; `case.json` names the empty-state text |
+| `pancake` | page that says it has no openings | onboarding succeeds with verified no-openings evidence and 0 jobs; `case.json` names the empty-state text |
 | `themednet` | broken careers embed; real jobs on Ashby | reference (Ashby board); any other job is fake |
 
 Pick **fast, small** sites: prod onboards them in about 2 minutes or less, they have about 30 jobs

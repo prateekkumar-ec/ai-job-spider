@@ -35,7 +35,9 @@ def outcome(onboard, timed_out=False):
         return "crash_infra"
     notes = gen.get("notes") or ""
     if gen.get("ok"):
-        return "ok_unfinalized" if notes.startswith(GEN_EXIT_NOTES) else "ok"
+        if notes.startswith(GEN_EXIT_NOTES):
+            return "ok_unfinalized"
+        return "no_openings" if gen.get("no_openings") else "ok"
     if onboard.get("explore_finished") is False:
         return "explore_max_steps"
     if notes.startswith("max_iters="):
@@ -123,7 +125,11 @@ def grade(case, out, jobs, truth, scrape="clean", verify_jobs=()):
     if scrape == "infra":
         return {**res, "verdict": "infra"}
     if case["expect"]["kind"] == "no_jobs":
-        return {**res, "verdict": "pass" if scrape == "clean" else "fail"}
+        # the right answer is a stored scraper that found the page's no-openings statement
+        return {**res, "verdict": "pass" if out == "no_openings" and scrape == "clean" else "fail"}
+    if out == "no_openings":
+        # the site has jobs, so claiming it has none would hide them
+        return {**res, "verdict": "fail"}
 
     matched, recall, precision = match([j["job"].get("title") for j in jobs], truth["titles"])
     res.update(matched=matched, recall=recall, precision=precision)

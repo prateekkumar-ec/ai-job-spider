@@ -42,6 +42,7 @@ def onboard(case_path, out_dir):
         res["plan"] = rc.get("plan")
         res["blocked"] = rc.get("blocked")
         res["explore_finished"] = "note" not in (rc.get("plan") or {})
+        res["no_openings_claimed"] = rc.get("no_openings")
         if not rc.get("blocked"):
             t1 = time.monotonic()
             gen = generate(rc)
@@ -49,6 +50,7 @@ def onboard(case_path, out_dir):
             verify = gen.get("verify") or {}
             verify_jobs, _ = normalize(verify.get("rows") or [], case["cpc_id"], seed_url)
             res["gen"] = {"ok": gen.get("ok"), "notes": gen.get("notes"),
+                          "no_openings": gen.get("no_openings"),
                           "allow_hosts": gen.get("allow_hosts"), "usage": gen.get("usage"),
                           "verify_rows": len(verify.get("rows") or []),
                           "verify_jobs": _slim(verify_jobs),

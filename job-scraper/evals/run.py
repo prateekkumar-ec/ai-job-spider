@@ -189,7 +189,7 @@ def run_case(case_path, runs, env, run_dir, results, refresh_truth):
         gen = (onboard or {}).get("gen") or {}
 
         jobs, scrape = [], "clean"
-        if out in ("ok", "ok_unfinalized") and (rdir / "code.py").exists():
+        if out in ("ok", "ok_unfinalized", "no_openings") and (rdir / "code.py").exists():
             scode = _run_with_deadline([sys.executable, str(WORKER), "scrape", str(case_path),
                                         str(rdir / "code.py"), str(rdir / "scrape.json")],
                                        budget, env, rdir / "log.txt")

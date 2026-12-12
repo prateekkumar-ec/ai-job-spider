@@ -51,6 +51,9 @@ def test_outcome_buckets():
     assert grade.outcome({"error": "KeyError: 'x'"}) == "crash"
     assert grade.outcome({"blocked": "bot wall"}) == "blocked"
     assert grade.outcome({"gen": {"ok": True, "notes": "uses the JSON API"}}) == "ok"
+    assert grade.outcome({"gen": {"ok": True, "notes": "page says none",
+                                  "no_openings": {"text": "None right now.", "selector": ".e"}}}) \
+        == "no_openings"
     assert grade.outcome({"gen": {"ok": True, "notes": "max_iters=20 reached"}}) == "ok_unfinalized"
     assert grade.outcome({"gen": {"ok": False, "notes": "max_iters=20 reached"}}) == "gen_max_iters"
     assert grade.outcome({"gen": {"ok": False, "notes": "no progress — 3 identical finalize rejections"}}) \
@@ -74,8 +77,18 @@ def test_jobs_case_passes_only_when_finalized_and_accurate():
     assert grade.grade(JOBS_CASE, "gen_max_iters", [], truth)["verdict"] == "fail"
 
 
-def test_no_jobs_case_passes_on_zero_and_hard_fails_on_any_job():
-    assert grade.grade(EMPTY_CASE, "gen_no_progress", [], EMPTY_TRUTH)["verdict"] == "pass"
+def test_no_jobs_case_passes_only_on_a_verified_no_openings_result():
+    assert grade.grade(EMPTY_CASE, "no_openings", [], EMPTY_TRUTH)["verdict"] == "pass"
+    assert grade.grade(EMPTY_CASE, "gen_no_progress", [], EMPTY_TRUTH)["verdict"] == "fail"
+    assert grade.grade(EMPTY_CASE, "ok", [], EMPTY_TRUTH)["verdict"] == "fail"
+
+
+def test_claiming_no_openings_on_a_site_with_jobs_fails_even_where_zero_is_a_safe_miss():
+    assert grade.grade(JOBS_CASE, "no_openings", [], {"titles": ["A"]})["verdict"] == "fail"
+    assert grade.grade(MEDNET_CASE, "no_openings", [], {"titles": ["A"]})["verdict"] == "fail"
+
+
+def test_no_jobs_case_hard_fails_on_any_job():
     res = grade.grade(EMPTY_CASE, "ok", [job("Help Us")], EMPTY_TRUTH)
     assert (res["verdict"], res["fake_rows"]) == ("hard_fail", 1)
 
@@ -165,7 +178,8 @@ def test_verify_run_fake_counts_when_the_rescrape_broke():
 
 def test_verify_run_is_ignored_when_the_rescrape_was_clean():
     # a clean re-scrape is what prod stores; the verify run is only a stand-in for a missing one
-    assert grade.grade(EMPTY_CASE, "ok", [], EMPTY_TRUTH, verify_jobs=[job("Open role")])["verdict"] == "pass"
+    assert grade.grade(EMPTY_CASE, "no_openings", [], EMPTY_TRUTH,
+                       verify_jobs=[job("Open role")])["verdict"] == "pass"
 
 
 # --- report ---
