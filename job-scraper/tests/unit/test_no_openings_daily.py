@@ -24,9 +24,9 @@ def daily(monkeypatch):
     monkeypatch.setattr(executor.store, "save_records", lambda good: len(good))
     monkeypatch.setattr(executor.store, "finish_run", finish_run)
 
-    def run(result, no_openings=EVIDENCE):
+    def run(result, no_openings=EVIDENCE, code="if doc.cssselect('.lp-crs-empty'): ..."):
         monkeypatch.setattr(executor, "run_scraper", lambda *a, **kw: result)
-        art = {"cpc_id": "686794", "seed_url": EVIDENCE["url"], "code": "...", "allow_hosts": [],
+        art = {"cpc_id": "686794", "seed_url": EVIDENCE["url"], "code": code, "allow_hosts": [],
                "explorer_input": {"no_openings": no_openings}}
         return executor.run_once(art), finished
     return run
@@ -51,4 +51,9 @@ def test_any_other_error_on_a_no_openings_page_is_a_plain_failure(daily):
 
 def test_a_normal_scraper_with_no_jobs_still_fails(daily):
     out, _ = daily(CLEAN_EMPTY, no_openings=None)
+    assert (out["status"], out["reason"]) == ("failed", None)
+
+
+def test_a_scraper_that_never_checks_the_statement_still_fails_on_no_jobs(daily):
+    out, _ = daily(CLEAN_EMPTY, code="def scrape():\n    yield []")
     assert (out["status"], out["reason"]) == ("failed", None)

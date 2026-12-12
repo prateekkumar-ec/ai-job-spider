@@ -21,7 +21,7 @@ from pydantic import BaseModel, field_validator
 from job_scraper import config  # noqa: F401  -- importing config loads .env once (uvicorn --workers>1
 #                                  imports this module in fresh subprocesses that skip cli.py)
 from job_scraper import store
-from job_scraper.no_openings import listing_no_openings
+from job_scraper.no_openings import CHANGED_REASON, listing_no_openings
 
 app = FastAPI(title="job-scraper", summary="Onboard sites for autonomous job scraping")
 
@@ -162,6 +162,9 @@ def jobs(cpc_id: str, url: str, limit: int = 50, page: int = 0):
         resp["message"] = f"{total} job(s) available."
     elif listing_no_openings(art) and latest.get("status") == "success":
         resp["message"] = "The careers page states it has no openings."
+    elif latest.get("reason") == CHANGED_REASON:
+        resp["message"] = ("The careers page no longer states it has no openings; the site needs "
+                           "onboarding again to collect its jobs.")
     else:
         resp["message"] = "The latest run scraped no jobs for this cpc."
     if page == 0:                            # page 0 only

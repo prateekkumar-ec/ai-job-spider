@@ -10,8 +10,8 @@
         "ok": 3
       },
       "mean_recall": 1.0,
-      "median_tokens": 89497,
-      "median_secs": 50,
+      "median_tokens": 119405,
+      "median_secs": 55,
       "skip_reason": null,
       "truth_fetched": "2026-12-11"
     },
@@ -25,8 +25,8 @@
         "ok": 3
       },
       "mean_recall": 1.0,
-      "median_tokens": 166830,
-      "median_secs": 126,
+      "median_tokens": 214439,
+      "median_secs": 124,
       "skip_reason": null,
       "truth_fetched": "2026-12-11"
     },
@@ -37,42 +37,41 @@
         "pass": 3
       },
       "outcomes": {
-        "gen_no_progress": 3
+        "no_openings": 3
       },
       "mean_recall": null,
-      "median_tokens": 103122,
-      "median_secs": 100,
+      "median_tokens": 22110,
+      "median_secs": 33,
       "skip_reason": null,
       "truth_fetched": "2026-12-11"
     },
     "themednet": {
       "runs": 3,
-      "passes": 1,
+      "passes": 2,
       "verdicts": {
-        "safe_miss": 2,
-        "pass": 1
+        "pass": 2,
+        "safe_miss": 1
       },
       "outcomes": {
-        "gen_no_progress": 1,
-        "blocked": 1,
-        "ok": 1
+        "ok": 2,
+        "explore_max_steps": 1
       },
-      "mean_recall": 0.33,
-      "median_tokens": 402844,
-      "median_secs": 163,
+      "mean_recall": 0.67,
+      "median_tokens": 779714,
+      "median_secs": 293,
       "skip_reason": null,
       "truth_fetched": "2026-12-11"
     }
   },
   "overall": {
-    "pass_rate": 0.83,
+    "pass_rate": 0.92,
     "sites_all_pass": 3,
     "sites": 4,
     "hard_fails": 0,
     "not_counted": 0,
     "invalid_cases": []
   },
-  "from_run": "20261211-060158-baseline",
+  "from_run": "20261212-151129-no-openings",
   "settings": {
     "OPENAI_MODEL": "gpt-6-luna",
     "EXPLORER_MODEL": "gpt-6-luna",

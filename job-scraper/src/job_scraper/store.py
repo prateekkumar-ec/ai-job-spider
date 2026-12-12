@@ -382,7 +382,7 @@ def latest_finished_run(cpc_id):
     # _id is stringified to `id` so the doc is JSON-serializable when returned in the /jobs response.
     doc = _exec_stats().find_one(
         {"cpc_id": cpc_id, "finished_at": {"$ne": None}},
-        {"_id": 1, "started_at": 1, "finished_at": 1, "status": 1, "scraped": 1},
+        {"_id": 1, "started_at": 1, "finished_at": 1, "status": 1, "scraped": 1, "reason": 1},
         sort=[("started_at", -1)],
     )
     if doc and "_id" in doc:

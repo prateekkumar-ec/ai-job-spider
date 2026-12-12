@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
 from job_scraper import store, config
-from job_scraper.no_openings import CHANGED_MESSAGE, CHANGED_REASON, listing_no_openings
+from job_scraper.no_openings import CHANGED_MESSAGE, CHANGED_REASON, checks_statement, listing_no_openings
 
 THRESHOLD = config.SUCCESS_THRESHOLD
 IDLE_TIMEOUT = config.IDLE_TIMEOUT
@@ -66,7 +66,7 @@ def run_once(art):
     # finished run in the history — today is done for this cpc; a failed run just retries tomorrow.
     # A page onboarded as stating it has no openings: a clean run with nothing is its normal result,
     # and a run whose check finds the statement gone gets its own reason, so it can be onboarded again.
-    no_openings = bool(listing_no_openings(art))
+    no_openings = checks_statement(art.get("code"), listing_no_openings(art))
     still_empty = no_openings and res["ok"] and res.get("complete", True) and not prog["rows"]
     ok = prog["good"] > 0 or still_empty
     incomplete = (not res["ok"]) or (not res.get("complete", True))

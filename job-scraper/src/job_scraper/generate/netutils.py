@@ -7,7 +7,6 @@ hold an array of objects" (find_array). Imported by explorer.py; nothing here im
 """
 import re
 import json
-import unicodedata
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
 from lxml import html as lxml_html
@@ -478,63 +477,6 @@ def query_html(body, ct, selector, limit, index):
         out["hint"] = ("0 matches — inspect_request this index to see the response's real "
                        "structure/classes, then use those.")
     return out
-
-
-NO_OPENINGS_MIN_TEXT = 6      # "None" alone is too generic to count as evidence
-NO_OPENINGS_MAX_ELEMENT = 300  # the element is the empty-state message, not a whole section/page
-HIDDEN_CLASSES = {"hidden", "d-none", "invisible", "sr-only", "is-hidden", "visually-hidden"}
-
-
-def _norm_text(text):
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text or "")).strip().casefold()
-
-
-def _hidden(el):
-    # the element or an ancestor is hidden in the server HTML (a template the page shows only
-    # when its job list is empty, next to a list that has jobs)
-    for node in [el, *el.parents]:
-        attrs = getattr(node, "attrs", None) or {}
-        style = re.sub(r"\s+", "", str(attrs.get("style", ""))).lower()
-        if ("hidden" in attrs or str(attrs.get("aria-hidden", "")).lower() == "true"
-                or "display:none" in style or "visibility:hidden" in style
-                or HIDDEN_CLASSES & set(attrs.get("class") or [])):
-            return True
-    return False
-
-
-def check_no_openings(raw_html, text, selector):
-    """Verify the explorer's evidence that a page states it has no openings, on the page's raw
-    server HTML (what a scraper fetches): `text` is on the page and every element `selector`
-    matches is a small, visible element showing it. Returns None when verified, else the reason."""
-    if not isinstance(text, str) or not isinstance(selector, str):
-        return "no_openings needs text and selector as plain strings"
-    want = _norm_text(text)
-    if len(want) < NO_OPENINGS_MIN_TEXT:
-        return f"no_openings.text must quote the page's statement (at least {NO_OPENINGS_MIN_TEXT} characters)"
-    if not selector.strip():
-        return "no_openings.selector is required: the element that shows the statement"
-    if not raw_html:
-        return ("the statement must be in the page's server HTML, which is what the scraper fetches; "
-                "this page has none captured, or builds the message with JavaScript")
-    soup = BeautifulSoup(raw_html, "lxml")
-    if want not in _norm_text(soup.get_text(" ")):
-        return (f"the text {text!r} is not in the page's server HTML; copy it exactly from the page "
-                "(a message built by JavaScript does not count)")
-    try:
-        els = soup.select(selector)
-    except Exception as ex:
-        return f"bad no_openings.selector: {ex}"[:200]
-    if not els:
-        return f"no_openings.selector {selector!r} matches nothing in the page's server HTML"
-    if any(want not in _norm_text(e.get_text(" ")) for e in els):
-        return (f"{selector!r} also matches elements without the statement; use a selector that "
-                "matches only the element showing it")
-    if any(len(_norm_text(e.get_text(" "))) > NO_OPENINGS_MAX_ELEMENT for e in els):
-        return (f"{selector!r} matches a large section, not the statement itself; use the selector "
-                "of the element that shows the no-openings message")
-    if any(_hidden(e) for e in els):
-        return f"the element {selector!r} is hidden on the page, so it is not what visitors see"
-    return None
 
 
 def ld_from_html(html):

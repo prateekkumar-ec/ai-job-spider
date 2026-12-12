@@ -1,5 +1,10 @@
 """A page that states it has no openings: the explorer's evidence check and the generator's zero-row gate."""
-from job_scraper.generate.netutils import check_no_openings
+import sys
+import types
+
+import pytest
+
+from job_scraper.no_openings import CHANGED_MESSAGE, checks_statement, statement_problem as check_no_openings
 from job_scraper.generate.generator import accepts_empty, no_openings_scraper
 from job_scraper.generate.explorer import _no_openings_problem
 
@@ -85,7 +90,7 @@ def test_explorer_checks_every_saved_listing_page_not_only_the_first():
 
 def test_explorer_rejects_evidence_that_only_the_browser_rendered():
     shell = {**DOC, "response": "<html><body><div id=app></div><script src=/a.js></script></body></html>"}
-    assert "server HTML" in _no_openings_problem(EVIDENCE, FINISH, SNAPS, [shell])[0]
+    assert "is not in the page's server HTML" in _no_openings_problem(EVIDENCE, FINISH, SNAPS, [shell])[0]
 
 
 def test_explorer_rejects_a_finish_that_also_reports_jobs():
@@ -101,3 +106,76 @@ def test_the_fixed_scraper_checks_the_verified_statement_and_compiles():
     compile(code, "scraper.py", "exec")
     assert URL in code and EVIDENCE["selector"] in code and "None right now." in code
     assert accepts_empty(CLEAN_EMPTY_RUN, EVIDENCE, code)
+
+
+JOBS_LD = ('<script type="application/ld+json">{"@context": "https://schema.org", '
+           '"@type": "JobPosting", "title": "Engineer"}</script>')
+
+
+def test_a_page_whose_structured_data_lists_jobs_is_not_evidence():
+    page = PAGE.replace("</body>", JOBS_LD + "</body>")
+    assert "JSON-LD" in check_no_openings(page, "None right now.", ".lp-crs-empty")
+
+
+def test_a_message_hidden_only_on_small_screens_is_visible():
+    for cls in ("lp-crs-empty hidden md:block", "lp-crs-empty d-none d-md-block"):
+        page = PAGE.replace('class="lp-crs-empty"', f'class="{cls}"')
+        assert check_no_openings(page, "None right now.", ".lp-crs-empty") is None
+
+
+def test_selectors_the_scraper_cannot_run_are_rejected():
+    assert "bad no_openings.selector" in check_no_openings(PAGE, "None right now.", 'p:-soup-contains("None")')
+
+
+def test_an_xhtml_page_with_an_xml_declaration_is_read():
+    assert check_no_openings('<?xml version="1.0" encoding="utf-8"?>' + PAGE, "None right now.", ".lp-crs-empty") is None
+
+
+def test_explorer_rejects_job_data_in_any_non_html_capture_and_odd_total_hints():
+    jobs = '{"jobs": [' + ", ".join(
+        '{"title": "Engineer %d", "description": "Build things", "location": "Remote", '
+        '"department": "R&D", "apply_url": "https://pancake.ai/j/%d"}' % (i, i) for i in range(3)) + "]}"
+    api = {"url": URL + "/api", "method": "GET", "content_type": "text/plain", "response": jobs}
+    assert "holds job data" in _no_openings_problem(EVIDENCE, FINISH, SNAPS, [DOC, api])[0]
+    assert "also reports jobs" in _no_openings_problem(EVIDENCE, {**FINISH, "total_hint": "4"}, SNAPS, [DOC])[0]
+    assert _no_openings_problem(EVIDENCE, {**FINISH, "total_hint": "unknown"}, SNAPS, [DOC]) == (None, URL)
+
+
+def test_a_selector_written_escaped_in_the_code_still_counts():
+    ev = {"text": "None right now.", "selector": "p.md\\:text-lg"}
+    assert checks_statement(no_openings_scraper({**ev, "url": URL}), ev)
+
+
+class _Resp:
+    def __init__(self, status, text):
+        self.status, self.text, self.ok = status, text, 200 <= status < 400
+
+
+def _daily(monkeypatch, status, page):
+    """Run the stored daily scraper against a fake fetch of the careers page."""
+    hitweb = types.ModuleType("hitweb")
+    hitweb.Web = lambda: types.SimpleNamespace(get=lambda url: _Resp(status, page))
+    monkeypatch.setitem(sys.modules, "hitweb", hitweb)
+    scope = {}
+    exec(compile(no_openings_scraper({**EVIDENCE, "url": URL}), "scraper.py", "exec"), scope)
+    return list(scope["scrape"]())
+
+
+def test_daily_scraper_yields_nothing_while_the_statement_is_shown(monkeypatch):
+    assert _daily(monkeypatch, 200, PAGE) == [[]]
+
+
+@pytest.mark.parametrize("page", [
+    PAGE.replace("None right now.", "We are hiring."),                                   # statement gone
+    PAGE.replace('<p class="lp-crs-empty">', '<p class="lp-crs-empty" style="display:none">'),  # hidden
+    PAGE.replace("</body>", JOBS_LD + "</body>"),                                        # jobs listed
+])
+def test_daily_scraper_reports_a_changed_page(monkeypatch, page):
+    with pytest.raises(RuntimeError, match=CHANGED_MESSAGE):
+        _daily(monkeypatch, 200, page)
+
+
+def test_daily_scraper_reports_a_failed_fetch_as_a_plain_error(monkeypatch):
+    with pytest.raises(RuntimeError) as err:
+        _daily(monkeypatch, 403, "<html><body>Just a moment...</body></html>")
+    assert "HTTP 403" in str(err.value) and CHANGED_MESSAGE not in str(err.value)

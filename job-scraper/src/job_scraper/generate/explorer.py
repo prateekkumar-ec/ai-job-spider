@@ -12,7 +12,8 @@ from job_scraper import config
 from job_scraper.usage import accumulate_token_details
 from job_scraper.generate.netutils import (KEEP_CT, junk, find_array, useful_cookies,
                       is_jsonp_api, unwrap_jsonp, base_domain, body_view, job_data_array,
-                      count_job_arrays, ld_from_html, check_no_openings)
+                      count_job_arrays, ld_from_html)
+from job_scraper.no_openings import statement_problem
 from job_scraper.generate.explorer_tools import build_tools_and_handlers
 from job_scraper.generate.prompts import EXPLORER_SYSTEM
 
@@ -190,19 +191,26 @@ def _no_openings_problem(empty, args, snapshots, captured):
         docs = [e for e in captured if "html" in (e.get("content_type") or "")
                 and e.get("method") == "GET" and _same_page(e.get("url"), snap.get("page_url"))]
         raw = docs[-1].get("response") if docs else None
-        why = check_no_openings(raw, empty.get("text"), empty.get("selector"))
+        why = statement_problem(raw, empty.get("text"), empty.get("selector"))
         if why is None:
             return None, docs[-1]["url"]
     return why, None
 
 
+def _positive(n):
+    try:
+        return float(n) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _no_openings_contradiction(empty, args, snapshots, captured):
     if not isinstance(empty, dict):
         return "no_openings must be an object with text and selector"
-    if (args.get("total_hint") or 0) > 0 or args.get("per_job_detail_page") or snapshots.get("job_detail"):
+    if _positive(args.get("total_hint")) or args.get("per_job_detail_page") or snapshots.get("job_detail"):
         return "this finish also reports jobs (total_hint, per_job_detail_page or a saved job page)"
     if any(job_data_array(e.get("response") or "") for e in captured
-           if "json" in (e.get("content_type") or "") or "javascript" in (e.get("content_type") or "")):
+           if "html" not in (e.get("content_type") or "")):
         return "a captured response holds job data, so the jobs come from there"
     if not snapshots.get("listing"):
         return "save_page('listing') on the careers page first; the evidence is checked on that page"
