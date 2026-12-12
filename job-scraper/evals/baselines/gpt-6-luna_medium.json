@@ -1,0 +1,84 @@
+{
+  "cases": {
+    "bebercamp": {
+      "runs": 3,
+      "passes": 3,
+      "verdicts": {
+        "pass": 3
+      },
+      "outcomes": {
+        "ok": 3
+      },
+      "mean_recall": 1.0,
+      "median_tokens": 119405,
+      "median_secs": 55,
+      "skip_reason": null,
+      "truth_fetched": "2026-12-11"
+    },
+    "forourclimate": {
+      "runs": 3,
+      "passes": 3,
+      "verdicts": {
+        "pass": 3
+      },
+      "outcomes": {
+        "ok": 3
+      },
+      "mean_recall": 1.0,
+      "median_tokens": 214439,
+      "median_secs": 124,
+      "skip_reason": null,
+      "truth_fetched": "2026-12-11"
+    },
+    "pancake": {
+      "runs": 3,
+      "passes": 3,
+      "verdicts": {
+        "pass": 3
+      },
+      "outcomes": {
+        "no_openings": 3
+      },
+      "mean_recall": null,
+      "median_tokens": 22110,
+      "median_secs": 33,
+      "skip_reason": null,
+      "truth_fetched": "2026-12-11"
+    },
+    "themednet": {
+      "runs": 3,
+      "passes": 2,
+      "verdicts": {
+        "pass": 2,
+        "safe_miss": 1
+      },
+      "outcomes": {
+        "ok": 2,
+        "explore_max_steps": 1
+      },
+      "mean_recall": 0.67,
+      "median_tokens": 779714,
+      "median_secs": 293,
+      "skip_reason": null,
+      "truth_fetched": "2026-12-11"
+    }
+  },
+  "overall": {
+    "pass_rate": 0.92,
+    "sites_all_pass": 3,
+    "sites": 4,
+    "hard_fails": 0,
+    "not_counted": 0,
+    "invalid_cases": []
+  },
+  "from_run": "20261212-151129-no-openings",
+  "settings": {
+    "OPENAI_MODEL": "gpt-6-luna",
+    "EXPLORER_MODEL": "gpt-6-luna",
+    "GENERATOR_MODEL": "gpt-6-luna",
+    "REASONING_EFFORT": "medium",
+    "HEADLESS": "0",
+    "SLOWMO": "300",
+    "USE_PROXIES": "0"
+  }
+}

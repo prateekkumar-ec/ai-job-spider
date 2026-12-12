@@ -28,12 +28,12 @@ job-scraper = "job_scraper.cli:main"
 where = ["src"]
 
 [tool.pytest.ini_options]
-# unit/ is the fast, deterministic suite (no Docker/network) run on every change. tests/test_proxy.py
-# is an out-of-band egress check that needs Docker + the sandbox image, so it is NOT collected here.
+# unit/ is the fast, deterministic suite (no Docker/network) run on every change.
 testpaths = ["tests/unit"]
 addopts = "-q"
 
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
 ]

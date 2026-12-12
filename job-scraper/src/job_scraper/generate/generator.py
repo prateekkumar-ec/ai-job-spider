@@ -1,4 +1,5 @@
 import re
+import inspect
 import json
 from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Comment
@@ -8,6 +9,8 @@ from job_scraper.usage import accumulate_token_details
 from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
 from job_scraper.generate.prompts import GENERATOR_SYSTEM
+from job_scraper import no_openings as statement_check
+from job_scraper.no_openings import checks_statement
 
 MODEL = config.GENERATOR_MODEL
 
@@ -240,6 +243,38 @@ def _bound_context(messages, keep_tail=6):
             m["content"] = ""
 
 
+NO_OPENINGS_SCRAPE = '''
+
+def scrape():
+    # the careers page states it has no openings: check the statement again on every run
+    resp = Web().get(URL)
+    if not resp.ok:
+        raise RuntimeError(f"careers page fetch failed: HTTP {resp.status}")
+    why = statement_problem(resp.text, TEXT, SELECTOR)
+    if why:
+        raise RuntimeError(f"{CHANGED_MESSAGE} ({why})")
+    yield []
+'''
+
+
+def no_openings_scraper(no_openings):
+    """The fixed scraper for a page that states it has no openings: the same statement check as
+    onboarding (the no_openings module, embedded), no jobs while it passes, an error once it does
+    not, so the site gets onboarded again with real jobs to learn from."""
+    return (inspect.getsource(statement_check) + "\nfrom hitweb import Web\n\n"
+            f"URL = {no_openings['url']!r}\nSELECTOR = {no_openings['selector']!r}\n"
+            f"TEXT = {no_openings['text']!r}\n" + NO_OPENINGS_SCRAPE)
+
+
+def accepts_empty(res, no_openings, code):
+    """A verify run with zero records is acceptable only when the explorer verified that the page
+    states it has no openings, the scraper checks that statement's element (its selector is in the
+    code), and it ran to the end without an error."""
+    return bool(checks_statement(code, no_openings)
+                and res and res.get("ok") and res.get("complete", True)
+                and not res.get("error") and not res.get("rows"))
+
+
 def generate(rc, max_iters=20):
     client = OpenAI(api_key=config.OPENAI_API_KEY)
     allow = _allow_hosts(rc)
@@ -253,8 +288,25 @@ def generate(rc, max_iters=20):
     verify_pages = 2  # enough to confirm pagination advances (page 1 -> page 2 differs)
     expect_multi = bool(total_hint and page_size and total_hint > page_size)
     cookie_names = [c.get("name") for c in (rc.get("cookies") or [])]
+    no_openings = rc.get("no_openings")
+    if no_openings and no_openings.get("url"):
+        # nothing to learn a scraper from: store the fixed check instead of running the agent
+        code = no_openings_scraper(no_openings)
+        verify = run_scraper(code, allow, max_pages=verify_pages)
+        if accepts_empty(verify, no_openings, code):
+            print(f"[generate] page states it has no openings ({no_openings['text']!r}) — "
+                  "stored the fixed no-openings check, no generator agent")
+            return {"ok": True, "code": code, "allow_hosts": allow, "verify": verify,
+                    "notes": f"the page states it has no openings: {no_openings['text']!r}",
+                    "usage": {"model": MODEL, "input": 0, "cached": 0, "output": 0, "calls": 0},
+                    "no_openings": no_openings}
+        print(f"[generate] the fixed no-openings check failed ({verify.get('error') or 'no result'}) "
+              "— falling back to the generator agent")
 
-    def paginates_ok(res):
+    def paginates_ok(res, code=None):
+        # code is given only for a finalize: an unfinished probe is never accepted as an empty site
+        if code is not None and accepts_empty(res, no_openings, code):
+            return True, "the page states it has no openings and the scraper yields none"
         if not (res and res.get("ok") and res.get("rows")):
             return False, "no rows or run error"
         if not expect_multi:
@@ -300,6 +352,8 @@ def generate(rc, max_iters=20):
         "detail": {"data_source": detail_ds,
                    "samples": [_detail_view(c, detail_ds) for c in detail.get("samples", [])[:2]]},
     }
+    if no_openings:
+        user["NO_OPENINGS"] = no_openings
     messages = [
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": "RECON:\n" + json.dumps(user, default=str)[:200000]},
@@ -344,7 +398,7 @@ def generate(rc, max_iters=20):
                 print(f"   → run_candidate ({len(args.get('code') or '')} chars)")
                 res = run_scraper(args["code"], allow, max_pages=verify_pages)
                 last = (args["code"], res)
-                good, why = paginates_ok(res)  # FEEDBACK only — run_candidate is the DEBUGGER: it is
+                good, why = paginates_ok(res, args["code"])  # FEEDBACK only — run_candidate is the DEBUGGER: it is
                 # never judged or counted toward the no-progress breaker. The model probes freely with
                 # utility.show() here; verification (and the breaker) happen at finalize.
                 print(f"   ⤷ sandbox: ok={res['ok']} pages={res['pages']} "
@@ -404,7 +458,7 @@ def generate(rc, max_iters=20):
                         break
                     continue
                 verify = run_scraper(args["code"], allow, max_pages=verify_pages)
-                good, why = paginates_ok(verify)
+                good, why = paginates_ok(verify, args["code"])
                 cov = coverage(verify)
                 if good and cov is not None and cov < 0.5:  # don't ship a probe-shaped scraper
                     good = False
@@ -443,7 +497,9 @@ def generate(rc, max_iters=20):
                 if good:
                     print("   ✓ accepted")
                     return {"ok": True, "code": args["code"], "notes": args.get("notes", ""),
-                            "allow_hosts": allow, "verify": verify, "usage": usage}
+                            "allow_hosts": allow, "verify": verify, "usage": usage,
+                            "no_openings": (no_openings if accepts_empty(verify, no_openings, args["code"])
+                                            else None)}
                 print(f"   ✗ rejected: {why}")
                 # the no-progress breaker lives HERE (not run_candidate): a finalize is the model
                 # SAYING it's done, so an IDENTICAL finalize rejection repeated is real no-progress.

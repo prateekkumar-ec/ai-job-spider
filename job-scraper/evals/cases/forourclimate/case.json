@@ -1,0 +1,14 @@
+{
+  "cpc_id": "650373",
+  "seed_url": "https://job-boards.anz.greenhouse.io/forourclimate",
+  "category": "ats_board",
+  "expect": {
+    "kind": "jobs"
+  },
+  "prod_onboard_secs": {
+    "secs": 92,
+    "on": "2026-08-17"
+  },
+  "max_secs": 420,
+  "notes": "Greenhouse board in server HTML, one detail page per job. 22 jobs on 2026-12-11; reference is the prod scraper, stable for 60 daily runs."
+}

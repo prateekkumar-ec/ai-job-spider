@@ -1,9 +1,9 @@
 """Record a site's cassette + golden snapshot from the LIVE site (online, run once).
 
-    uv run python tests/replay/record.py vulcan
+    uv run --with requests --with curl_cffi python tests/replay/record.py vulcan
 
 Runs sites/<name>/scraper.py against the real network through a recording Web, then writes:
-  sites/<name>/cassette.json   every (method, url) -> response it fetched
+  sites/<name>/cassette.json   every request it made (method, url, GET params, POST body) -> response
   sites/<name>/snapshot.json   the normalized jobs that run produced (the golden to lock in)
 
 Re-run this only when the site genuinely changed and you've confirmed the new output is correct —

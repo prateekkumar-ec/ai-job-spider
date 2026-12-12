@@ -23,15 +23,16 @@ def scrape():
         m = re.search(r'assets/index-[^"\']+\.js', page.text)
         if not m:
             return
-        js_url = 'https://vulcan.ai/' + m.group(0)
-        r = web.get(
-            js_url,
-            headers={
-                'user-agent': 'Mozilla/5.0',
-                'referer': 'https://vulcan.ai/jobs',
-                'origin': 'https://vulcan.ai',
-            },
-        )
+        js_headers = {
+            'user-agent': 'Mozilla/5.0',
+            'referer': 'https://vulcan.ai/jobs',
+            'origin': 'https://vulcan.ai',
+        }
+        r = web.get('https://vulcan.ai/' + m.group(0), headers=js_headers)
+        # the jobs live in the lazily loaded Jobs-<hash>.js chunk that the main bundle imports
+        chunk = re.search(r'assets/Jobs-[^"\']+\.js', r.text)
+        if chunk:
+            r = web.get('https://vulcan.ai/' + chunk.group(0), headers=js_headers)
         jobs = js_objects(
             r.text,
             ['id', 'title', 'department', 'location', 'locationType', 'compensation', 'type', 'description'],

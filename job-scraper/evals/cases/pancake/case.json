@@ -1,0 +1,15 @@
+{
+  "cpc_id": "686794",
+  "seed_url": "https://pancake.ai/careers",
+  "category": "no_openings",
+  "expect": {
+    "kind": "no_jobs",
+    "empty_marker": "None right now."
+  },
+  "prod_onboard_secs": {
+    "secs": 130,
+    "on": "2026-11-19"
+  },
+  "max_secs": 420,
+  "notes": "Careers page states 'Open roles: None right now.' Correct result is zero jobs. Skipped when the marker disappears (real roles posted)."
+}

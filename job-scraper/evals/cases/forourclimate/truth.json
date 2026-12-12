@@ -1,0 +1,30 @@
+{
+  "titles": [
+    "\ud504\ub85c\uadf8\ub7a8 & \ucea0\ud398\uc778 \ub2f4\ub2f9\uc790 (\uc7a5\uc560\uc778 \ucc44\uc6a9)",
+    "Community Organizing Team",
+    "Development Team",
+    "Diplomacy Team",
+    "Individual Giving Team",
+    "In-House Interpreter (Kor \u2013 Eng / Eng \u2013 Kor)",
+    "International Communications (PR)",
+    "IT Team_AX (AI Transition)",
+    "IT Team_Operations",
+    "Korea Communications (Digital Marketing)",
+    "Korea Public Finance Team",
+    "Methane Team",
+    "Petrochemical Team",
+    "Policy Engagement Team",
+    "Power Markets & Grid Team",
+    "Renewables Permitting Team",
+    "Renewables Permitting Team_Solar Energy",
+    "Ship Finance Team",
+    "Steel Team",
+    "Strategy Team",
+    "Tokyo Office_People Operations",
+    "Tokyo Office_Program Officer"
+  ],
+  "reference_ok": true,
+  "reference_error": null,
+  "reference_killed": null,
+  "fetched": "2026-12-11"
+}

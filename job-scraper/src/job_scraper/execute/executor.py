@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
 from job_scraper import store, config
+from job_scraper.no_openings import CHANGED_MESSAGE, CHANGED_REASON, checks_statement, listing_no_openings
 
 THRESHOLD = config.SUCCESS_THRESHOLD
 IDLE_TIMEOUT = config.IDLE_TIMEOUT
@@ -63,19 +64,24 @@ def run_once(art):
     # Got records (good>0) = success; a MID-STREAM crash still saved every batch already yielded, so
     # it counts as a PARTIAL success (force_partial). good==0 = a failed run. Either way it is ONE
     # finished run in the history — today is done for this cpc; a failed run just retries tomorrow.
-    ok = prog["good"] > 0
+    # A page onboarded as stating it has no openings: a clean run with nothing is its normal result,
+    # and a run whose check finds the statement gone gets its own reason, so it can be onboarded again.
+    no_openings = checks_statement(art.get("code"), listing_no_openings(art))
+    still_empty = no_openings and res["ok"] and res.get("complete", True) and not prog["rows"]
+    ok = prog["good"] > 0 or still_empty
     incomplete = (not res["ok"]) or (not res.get("complete", True))
+    reason = CHANGED_REASON if no_openings and CHANGED_MESSAGE in (res["error"] or "") else None
     error = (res["error"] if not res["ok"]
              else (None if ok else
                    f"0 valid records ({prog['dropped']} dropped — missing title/description)"))
     pct, partial, status = store.finish_run(run_id, ok, scraped=prog["good"], expected=expected,
                                             error=error, threshold=THRESHOLD,
-                                            force_partial=incomplete)
+                                            force_partial=incomplete, reason=reason)
     return {"site": site, "cpc_id": cpc_id, "run_id": str(run_id), "status": status, "ok": ok,
             "pages": res["pages"], "rows": prog["rows"], "good": prog["good"],
             "dropped": prog["dropped"], "saved": saved["n"], "expected": expected,
             "pct": round(pct, 3) if pct is not None else None, "partial": partial,
-            "killed": res["killed"], "error": error}
+            "killed": res["killed"], "error": error, "reason": reason}
 
 
 def _ts():

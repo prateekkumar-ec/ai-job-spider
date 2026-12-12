@@ -29,3 +29,6 @@ htmlcov/
 # os / editor noise
 .DS_Store
 *.swp
+
+# eval run outputs (results, generated code, logs)
+job-scraper/evals/runs/

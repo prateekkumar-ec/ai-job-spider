@@ -12,7 +12,7 @@ Each site lives in `sites/<name>/`:
 |------|------------|---------------|
 | `scraper.py`   | the exact working scraper code, frozen | copied from the active artifact |
 | `meta.json`    | `cpc_id`, `seed_url`, source notes | hand-written |
-| `cassette.json`| every `(method, url) -> response` that run fetched | recorded once, online |
+| `cassette.json`| every request that run made (method, url, GET params, POST body) → response | recorded once, online |
 | `snapshot.json`| the normalized jobs that run produced | recorded once, online (the golden) |
 
 A replay run re-executes the **frozen** `scraper.py` against the **frozen** `cassette.json` — no
@@ -37,7 +37,7 @@ A site is only tested once it has been recorded; a scaffolded-but-unrecorded sit
 2. Record the cassette + golden from the live site:
 
    ```
-   uv run python tests/replay/record.py <name>
+   uv run --with requests --with curl_cffi python tests/replay/record.py <name>
    ```
 
    This writes `cassette.json` + `snapshot.json`. Commit all four files.
@@ -47,8 +47,10 @@ correct — it overwrites the golden.
 
 ## Status
 
-- `vulcan` — scaffolded (scraper.py + meta.json). **Not yet recorded** — run `record.py vulcan`
-  once (online) to capture its cassette + snapshot.
+- `vulcan` — recorded (3 responses, 9 jobs). Vite SPA: jobs are JS object literals in the lazily loaded
+  `Jobs-<hash>.js` chunk. Exercises `utility.js_objects(keys=True)` and synthetic job URLs. Captures 9 of the
+  14 live jobs: the other 5 sit in a second array that js_objects does not return. Details in
+  `sites/vulcan/meta.json`.
 - `themednet` — recorded (7 responses, 6 jobs). Jobs live on Mednet's Ashby board, not the careers
   page: the page's own JavaScript fails to start (its Next.js runtime file returns 404), so the Ashby
   embed never loads. Exercises `utility.jobposting` (JSON-LD) and JSON embedded in board HTML. Details
