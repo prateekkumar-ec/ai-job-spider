@@ -338,7 +338,8 @@ def update_run(run_id, scraped, pages=None, expected=None):
     _exec_stats().update_one({"_id": run_id}, {"$set": upd})
 
 
-def finish_run(run_id, ok, scraped=0, expected=0, error=None, threshold=0.8, force_partial=False):
+def finish_run(run_id, ok, scraped=0, expected=0, error=None, threshold=0.8, force_partial=False,
+               reason=None):
     pct = (scraped / expected) if (ok and expected) else None
     partial = bool(ok and (force_partial or (expected and pct is not None and pct < threshold)))
     status = ("partial" if partial else "success") if ok else "failed"
@@ -349,7 +350,7 @@ def finish_run(run_id, ok, scraped=0, expected=0, error=None, threshold=0.8, for
         {"_id": run_id},
         {"$set": {"status": status, "scraped": scraped,
                   "expected": expected or None, "pct": pct, "partial": partial,
-                  "error": error, "finished_at": finished,
+                  "error": error, "reason": reason, "finished_at": finished,
                   "duration_seconds": secs,     # numeric — for sorting/aggregating
                   "duration": _hms(secs)}},     # H:MM:SS — for reading
     )

@@ -8,6 +8,7 @@ from job_scraper.usage import accumulate_token_details
 from job_scraper.runner import run_scraper
 from job_scraper.normalize import normalize
 from job_scraper.generate.prompts import GENERATOR_SYSTEM
+from job_scraper.no_openings import CHANGED_MESSAGE
 
 MODEL = config.GENERATOR_MODEL
 
@@ -259,7 +260,7 @@ def scrape():
     if any(_norm(TEXT) in _norm(" ".join(el.itertext())) for el in doc.cssselect(SELECTOR)):
         yield []
         return
-    raise RuntimeError("the careers page no longer states it has no openings: onboard it again")
+    raise RuntimeError({message!r})
 '''
 
 
@@ -267,7 +268,7 @@ def no_openings_scraper(no_openings):
     """The fixed scraper for a page that states it has no openings: no jobs while the statement is
     there, an error once it is gone, so the site gets onboarded again with real jobs to learn from."""
     return NO_OPENINGS_SCRAPER.format(url=no_openings["url"], selector=no_openings["selector"],
-                                      text=no_openings["text"])
+                                      text=no_openings["text"], message=CHANGED_MESSAGE)
 
 
 def accepts_empty(res, no_openings, code):
